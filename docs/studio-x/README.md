@@ -1,0 +1,18 @@
+# Studio X integration
+
+Studio X extends the upstream framework with a separate control plane. The original framework remains usable as before.
+
+## First slice: inspect the catalogue
+
+Requires Python 3.10+; no third-party packages.
+
+From the repository root:
+
+```sh
+python3 -m studio_x.catalog --root .
+python3 -m unittest discover -s tests_studio_x -v
+```
+
+The catalogue emits schema version, entries and SHA-256 digests. It performs no agent execution, prompt evaluation, configuration writes or network calls. Aliases are indexed separately. A digest identifies the raw entrypoint only; it is not a digest of transitive skill dependencies. IDs reflect paths, not verified frontmatter. Only the two conventional upstream catalogue directories are scanned. This is a discovery foundation, not a fully validated runtime registry.
+
+See [roadmap](ROADMAP.md) for milestones and public/private project separation. Keep private games and secrets in separately controlled workspaces; never commit them to this public fork.
