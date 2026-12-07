@@ -1,0 +1,18 @@
+# Command Center — local UI pilot
+
+The Command Center is an early M5 operator UI built on the M1–M3 APIs. It does not duplicate the original agent hierarchy. It creates private game workspaces, provisions the verified original studio, lists original skills, prepares a manual Claude Code launch command and shows how to continue a session. It does not launch Claude, monitor live sessions, run a playable game, deploy, or enable autonomous execution.
+
+## Start
+
+From the control-plane checkout (full clone, Python 3.10+ and requirements installed):
+
+```sh
+export STUDIO_ROOT="$HOME/studio-x-private"
+python -m studio_x.command_center --root "$STUDIO_ROOT"
+```
+
+Open http://127.0.0.1:8765 in a browser. Use Create a game, Provision original studio, then Prepare Claude session. Copy the generated terminal command and skill prompt; Claude Code must be installed and authenticated. After changing files, resume the existing game session instead of preparing a clean-snapshot handoff again. Keep the server running in its terminal; Ctrl+C stops it. Use --port 8766 if the default is occupied.
+
+The pilot is bound to loopback only, uses POST plus a per-process CSRF token for mutations, checks Host and Origin, escapes dynamic HTML and has no external assets or dependencies beyond the existing Python requirements. It is intended for a trusted local owner; it is not an authenticated multi-user server. Do not expose it through a proxy, tunnel or LAN. No automatic execution or credential entry is provided. Game data and prompts remain in the private workspace, not the public fork.
+
+The current tests exercise the real HTTP workflow and original framework provisioning. No browser-level visual or accessibility certification yet. Later work: live provider integration, execution monitoring/cancellation, approvals, builds, and full Command Center acceptance gates.

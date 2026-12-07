@@ -1,0 +1,263 @@
+"""Loopback-only, operator-controlled Studio X Command Center pilot."""
+from __future__ import annotations
+
+import argparse
+from html import escape
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import secrets
+import shlex
+import subprocess
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from studio_x.claude_handoff import ClaudeHandoff
+from studio_x.metadata import validate_catalogue
+from studio_x.upstream import UpstreamProvisioner
+from studio_x.workspaces import ENGINES, WorkspaceStore, _project_id, _read
+
+CSS = """
+:root{color-scheme:dark;--bg:#15191e;--panel:#1d2229;--line:#353d47;--text:#eef2f6;--muted:#a9b5c3;--accent:#b9e8a3;--ink:#172116;--error:#ffb5ad;font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}
+a{color:inherit;text-underline-offset:3px}a:hover{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}::selection{background:var(--accent);color:var(--ink)}
+header{border-bottom:1px solid var(--line);padding:16px 32px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.brand{font-weight:750;letter-spacing:-.03em;text-decoration:none}.local{color:var(--muted);font-size:.875rem}
+.layout{display:grid;grid-template-columns:280px minmax(0,1fr);min-height:calc(100vh - 60px);max-width:1440px;margin:auto}
+aside{background:var(--panel);padding:28px 20px;border-right:1px solid var(--line)}
+main{padding:42px clamp(20px,5vw,72px);max-width:960px;width:100%}h1{font-size:2rem;line-height:1.2;letter-spacing:-.03em;margin:0 0 12px;overflow-wrap:anywhere}
+h2{font-size:1.25rem;letter-spacing:-.02em;margin:0 0 12px}h3{font-size:1rem;margin:0 0 8px}p{margin:0 0 16px;max-width:70ch}
+.muted,small{color:var(--muted)}small{display:block;font-size:.875rem}
+nav ul{list-style:none;padding:0;margin:0 0 28px}nav li{margin:4px 0}
+nav a{display:block;padding:10px 12px;text-decoration:none;border:1px solid transparent;border-radius:8px;overflow-wrap:anywhere}
+nav a[aria-current=page]{border-color:var(--line);background:#2c3630;color:var(--accent)}nav a:hover{background:#293039}
+nav small{font-size:.75rem}section{border-top:1px solid var(--line);padding:24px 0;margin-top:24px}
+label{display:block;font-size:.875rem;font-weight:600;margin:0 0 6px}
+input,select,button{font:inherit}input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid #596573;border-radius:7px;color:var(--text);padding:9px 10px}
+.field{margin-bottom:16px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}button{border:1px solid transparent;border-radius:7px;padding:10px 16px;min-height:44px;background:var(--accent);color:var(--ink);font-weight:700;cursor:pointer}
+button:hover{background:#d2f3c3}button:active{background:#9cd783}button:disabled{opacity:.5;cursor:not-allowed}
+.meta{display:flex;gap:18px;flex-wrap:wrap;font-size:.875rem;color:var(--muted)}
+pre{background:#101419;border:1px solid var(--line);border-radius:8px;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.875rem;user-select:all;line-height:1.6}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.notice{border:1px solid var(--line);border-radius:8px;padding:16px;margin:20px 0}
+.error{color:var(--error);border-color:#94554f}.status{color:var(--accent)}.steps{padding-left:22px}.steps li{padding:4px 0}
+@media(max-width:720px){header{padding:14px 18px}.layout{display:block}aside{border-right:0;border-bottom:1px solid var(--line);padding:20px}main{padding:26px 20px}.pair{grid-template-columns:1fr}nav ul{margin-bottom:16px}}
+"""
+
+
+def _e(value) -> str:
+    return escape(str(value), quote=True)
+
+
+def _url(project_id: str, handoff_id: str | None = None) -> str:
+    params = {"project": project_id}
+    if handoff_id is not None:
+        params["handoff"] = handoff_id
+    return "/?" + urlencode(params)
+
+
+class CommandCenter:
+    """Render the operator workflow using existing workspace and handoff APIs."""
+
+    def __init__(self, root: Path, checkout: Path):
+        self.store = WorkspaceStore(root)
+        self.provisioner = UpstreamProvisioner(self.store, checkout)
+        self.handoff = ClaudeHandoff(self.provisioner)
+        self.token = secrets.token_urlsafe(32)
+
+    def hidden(self, project_id: str | None = None) -> str:
+        value = f'<input type="hidden" name="csrf" value="{_e(self.token)}">'
+        if project_id is not None:
+            value += f'<input type="hidden" name="project_id" value="{_e(project_id)}">'
+        return value
+
+    def _create_form(self) -> str:
+        options = "".join(f'<option value="{engine}">{engine.title()}</option>' for engine in ENGINES)
+        return f"""<form method="post" action="/create">{self.hidden()}
+        <div class="field"><label for="title">Game title</label><input id="title" name="title" required maxlength="160" placeholder="Below Zero"></div>
+        <div class="field"><label for="project_id">Project ID</label><input id="project_id" name="project_id" required maxlength="63" pattern="[a-z0-9][a-z0-9-]*" placeholder="below-zero"><small>Lowercase letters, digits and hyphens.</small></div>
+        <div class="field"><label for="engine">Engine</label><select id="engine" name="engine">{options}</select></div>
+        <button type="submit">Create game</button></form>"""
+
+    def render(self, project_id: str | None = None, handoff_id: str | None = None,
+               error: str | None = None) -> str:
+        projects = self.store.list_projects()
+        selected = self.store.get_project(project_id) if project_id else None
+        rows = []
+        for project in projects:
+            pid = project["id"]
+            active = ' aria-current="page"' if pid == project_id else ""
+            rows.append(f'<li><a href="{_e(_url(pid))}"{active}>{_e(project["title"])}<small>{_e(pid)} · {_e(project["engine"])}</small></a></li>')
+        nav = "".join(rows) or '<li class="muted">No games yet.</li>'
+        content = self._project_page(selected, handoff_id) if selected else (
+            '<h1>Your game studio</h1><p class="muted">Create a game workspace, provision the original Claude Code Game Studios framework, and start an operator-controlled development session.</p>'
+            '<section><h2>Start a new game</h2><ol class="steps"><li>Create a private workspace using the form.</li><li>Provision the original studio files.</li><li>Prepare a Claude session and run its command in your terminal.</li></ol></section>')
+        message = f'<div role="alert" class="notice error">{_e(error)}</div>' if error else ""
+        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio X · Command Center</title><style>{CSS}</style></head>
+        <body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · operator-controlled</span></header>
+        <div class="layout"><aside><nav aria-label="Game projects"><h2>Games</h2><ul>{nav}</ul></nav>
+        <h2>Create a game</h2>{self._create_form()}</aside><main>{message}{content}</main></div></body></html>"""
+
+    def _project_page(self, project: dict, handoff_id: str | None) -> str:
+        pid = project["id"]
+        directory = self.store._project(pid)
+        source = directory / "source"
+        receipt = directory / "upstream.json"
+        provisioned = receipt.exists() or receipt.is_symlink()
+        if provisioned:
+            record = _read(receipt)
+            if record.get("project_id") != pid:
+                raise ValueError("Provisioning receipt belongs to a different project")
+        title = f'<h1>{_e(project["title"])}</h1><div class="meta"><span>{_e(pid)}</span><span>Engine intent: {_e(project["engine"])}</span><span>{_e(directory)}</span></div>'
+        if not provisioned:
+            claimed = (directory / "upstream.claim.json").exists()
+            if claimed or any(source.iterdir()):
+                step = '<p class="notice">Source is not empty or provisioning was interrupted. Inspect the private workspace manually; existing files will not be overwritten.</p>'
+            else:
+                step = f'<p>The workspace is ready. Install the pinned original agents, skills, hooks and configuration into its source directory.</p><form method="post" action="/provision">{self.hidden(pid)}<button type="submit">Provision original studio</button></form>'
+            return title + '<section><h2>Studio setup</h2>' + step + '</section>'
+        # Read names from the original catalogue at the checkout; prepare()
+        # verifies the actual game snapshot and selected original entrypoint.
+        skills = [entry["name"] for entry in validate_catalogue(self.provisioner.checkout)["entries"]
+                  if entry["kind"] == "skill"]
+        options = "".join(f'<option value="{_e(skill)}"{" selected" if skill == "start" else ""}>/{_e(skill)}</option>' for skill in skills)
+        session = ""
+        if handoff_id:
+            plan = self.handoff.get(pid, handoff_id)
+            session = f"""<section><h2 class="status">Session prepared</h2><p>No Claude process has been launched. Review and copy the command into your terminal, then enter the original skill prompt in Claude Code.</p>
+            <h3>Terminal command</h3><pre><code>{_e(plan["command"])}</code></pre>
+            <h3>Claude prompt</h3><pre><code>{_e(plan["initial_prompt"])}</code></pre>
+            <small>Session ID: {_e(plan["session_id"])}</small></section>"""
+        resume = "cd " + shlex.quote(str(source)) + " && claude --permission-mode default --setting-sources project --no-chrome --strict-mcp-config --continue"
+        return title + f"""<section><h2>Original studio</h2><p class="status">Provisioning receipt present</p><p class="muted">The original studio owns game-development decisions. Initial handoffs require an unchanged snapshot; after editing, continue the existing Claude session instead.</p>
+        <form method="post" action="/prepare">{self.hidden(pid)}
+        <div class="field"><label for="skill">Original skill</label><select id="skill" name="skill">{options}</select></div>
+        <div class="field"><label for="arguments">Skill arguments (optional)</label><input id="arguments" name="arguments" maxlength="4000" placeholder="Persistent city survival simulation"></div>
+        <button type="submit">Prepare Claude session</button></form></section>{session}
+        <section><h2>Continue an existing game</h2><p>Resume the most recent session from this game directory only, or use its known session ID with <code>--resume</code>. Review effective Claude permissions before running.</p><pre><code>{_e(resume)}</code></pre><small>The Command Center does not track live Claude sessions or launch playable builds yet.</small></section>"""
+
+    def mutate(self, route: str, fields: dict[str, str]) -> str:
+        pid = _project_id(fields.get("project_id"))
+        if route == "/create":
+            self.store.create_project(pid, fields.get("title"), fields.get("engine"))
+        elif route == "/provision":
+            self.provisioner.provision(pid)
+        elif route == "/prepare":
+            plan = self.handoff.prepare(pid, fields.get("skill"), fields.get("arguments", ""))
+            return _url(pid, plan["id"])
+        else:
+            raise ValueError("Unknown action")
+        return _url(pid)
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+
+    def log_message(self, format, *args):
+        # Do not log private titles, prompts, filesystem paths or tokens.
+        pass
+
+    @property
+    def app(self) -> CommandCenter:
+        return self.server.app
+
+    def _send(self, status: int, body: str = "", location: str | None = None):
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        if location is not None:
+            self.send_header("Location", location)
+        self.end_headers()
+        if data:
+            self.wfile.write(data)
+
+    def _host_allowed(self) -> bool:
+        port = self.server.server_address[1]
+        return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def _origin_allowed(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != "http://" + self.headers.get("Host", ""):
+            return False
+        return self.headers.get("Sec-Fetch-Site") not in ("cross-site", "same-site")
+
+    @staticmethod
+    def _fields(raw: str) -> dict[str, str]:
+        # Python 3.10 strict parsing rejects an empty query string.
+        if not raw:
+            return {}
+        parsed = parse_qs(raw, keep_blank_values=True, max_num_fields=12, strict_parsing=True)
+        if any(len(values) != 1 for values in parsed.values()):
+            raise ValueError("Duplicate form or query field")
+        return {key: values[0] for key, values in parsed.items()}
+
+    def _error(self, status: int, message: str):
+        self._send(status, f'<!doctype html><html lang="en"><meta charset="utf-8"><title>Studio X</title><style>{CSS}</style><main><h1>Request not completed</h1><p role="alert">{_e(message)}</p><a href="/">Return to Command Center</a></main></html>')
+
+    def do_GET(self):
+        if not self._host_allowed():
+            return self._error(403, "Use the local Command Center address.")
+        try:
+            url = urlsplit(self.path)
+            if url.path != "/" or url.netloc or url.scheme:
+                return self._error(404, "Page not found.")
+            query = self._fields(url.query)
+            if set(query) - {"project", "handoff"} or ("handoff" in query and not query.get("project")):
+                raise ValueError("Invalid project selection")
+            if "project" in query:
+                _project_id(query["project"])
+            self._send(200, self.app.render(query.get("project"), query.get("handoff")))
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            self._error(400, str(exc))
+
+    def do_POST(self):
+        if not self._host_allowed() or not self._origin_allowed():
+            return self._error(403, "Cross-origin actions are not permitted.")
+        if self.path not in ("/create", "/provision", "/prepare"):
+            return self._error(404, "Action not found.")
+        if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+            return self._error(415, "Expected a local form submission.")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 32768:
+                raise ValueError("Invalid form length")
+            fields = self._fields(self.rfile.read(length).decode("utf-8"))
+            if not secrets.compare_digest(fields.pop("csrf", "").encode("utf-8"),
+                                          self.app.token.encode("utf-8")):
+                return self._error(403, "Form expired. Reload the local page.")
+            destination = self.app.mutate(self.path, fields)
+            self._send(303, location=destination)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            self._error(400, str(exc))
+
+
+def make_server(root: Path, checkout: Path, *, port: int = 8765) -> HTTPServer:
+    """Bind exclusively to IPv4 loopback; never expose this trusted-owner pilot remotely."""
+    app = CommandCenter(root, checkout)
+    server = HTTPServer(("127.0.0.1", port), _Handler)
+    server.app = app
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--checkout", type=Path, default=Path.cwd())
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    with make_server(args.root, args.checkout, port=args.port) as server:
+        print(f"Studio X: http://127.0.0.1:{server.server_address[1]}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
