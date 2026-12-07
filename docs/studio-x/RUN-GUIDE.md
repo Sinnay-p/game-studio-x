@@ -76,3 +76,7 @@ Read ROADMAP.md, WORKSPACES.md, EXECUTION.md and UPSTREAM.md in this directory. 
 ## 6. Verify the local process runtime
 
 See [PROCESS-RUNTIME.md](PROCESS-RUNTIME.md) for a trusted diagnostic command and current supervision limits. This is not yet a live-agent launcher.
+
+## 7. Run a recorded local diagnostic
+
+See [RUNTIME-RECEIPTS.md](RUNTIME-RECEIPTS.md) for the plan, execute, inspect and cancel CLI workflow. It runs a fixed local process and persists observed results, not a real agent session.
