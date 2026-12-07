@@ -2,7 +2,30 @@
 
 Status: interactive operator pilot. The control plane provisions the original Claude Code Game Studios framework and prepares a verified initial handoff. It does not launch Claude, execute unattended tasks, enforce live model spend or certify a completed game.
 
-## 1. Prerequisites (macOS or Linux)
+## Quick start with uv (recommended)
+
+Install uv from https://docs.astral.sh/uv/getting-started/installation/ and Claude Code separately. From a full clone of this repository:
+
+```sh
+./studio setup
+./studio ui
+```
+
+Open http://127.0.0.1:8765. The launcher defaults to `$HOME/studio-x-private`; override with `export STUDIO_ROOT=/your/private/path`. No venv activation is needed. The UI prepares interactive sessions; the following terminal shortcuts can launch them directly:
+
+```sh
+./studio create below-zero --title "Below Zero" --engine godot
+./studio provision below-zero
+./studio start below-zero
+# Enter /start in Claude Code.
+./studio resume below-zero
+./studio test
+./studio help
+```
+
+The start/resume commands are explicit interactive operator actions, not autonomous execution. Install/authenticate Claude Code first; review permissions and original workflow gates. A new start requires an unchanged upstream snapshot. After edits use resume. These commands do not launch a playable game build.
+
+## 1. Manual prerequisites (macOS or Linux)
 
 - Git, Python 3.10+ and a local filesystem supporting hard links and atomic directory replacement.
 - Claude Code installed and authenticated with your own account. See https://code.claude.com/docs/en/overview and https://code.claude.com/docs/en/cli-reference. Check `claude --version` and `claude --help` for the flags below. Install Godot/Unity/Unreal or Node.js as required by the original studio's setup workflow.
@@ -20,7 +43,7 @@ python -m unittest discover -s tests_studio_x -v
 export STUDIO_ROOT="$HOME/studio-x-private"
 ```
 
-A full clone is required (pinned upstream history). Before the handoff PR merges, check out its branch instead of main.
+A full clone is required (pinned upstream history).
 
 ## 2. Create and provision a new game
 
@@ -71,7 +94,7 @@ Keep each game in its own terminal/session and never copy private game assets to
 
 ## 5. Continue developing Studio X itself
 
-Read ROADMAP.md, WORKSPACES.md, EXECUTION.md and UPSTREAM.md in this directory. The next control-plane milestone is an isolated, credential-scoped live provider adapter with actual timeout, cancellation, budget and receipt evidence. Do not treat fixture results or handoff records as executed agent work. The Command Center and automated native builds are not implemented yet.
+Read ROADMAP.md, WORKSPACES.md, EXECUTION.md and UPSTREAM.md in this directory. The next control-plane milestone is an isolated, credential-scoped live provider adapter with actual timeout, cancellation, budget and receipt evidence. Do not treat fixture results or handoff records as executed agent work. The local Command Center pilot is available; automated native builds are not implemented yet.
 
 ## 6. Verify the local process runtime
 

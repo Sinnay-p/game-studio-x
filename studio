@@ -1,0 +1,49 @@
+#!/bin/sh
+# Local Studio X operator commands; no activation or shell eval needed.
+set -eu
+REPO=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$REPO"
+: "${STUDIO_ROOT:=$HOME/studio-x-private}"
+export STUDIO_ROOT
+
+usage() {
+    cat <<'EOF'
+Studio X — local operator tools
+  ./studio setup                   Install the locked Python environment
+  ./studio ui [--port 8766]         Open the local Command Center server
+  ./studio list                    List games
+  ./studio create ID --title TITLE --engine godot
+  ./studio provision ID            Install the original studio in a game
+  ./studio prepare ID SKILL [--arguments TEXT]
+  ./studio start ID [SKILL] [--arguments TEXT]
+                                   Launch interactive Claude; enter displayed prompt
+  ./studio resume ID               Continue Claude in that game's directory
+  ./studio test                    Run control-plane regression tests
+  ./studio catalogue               List original agents and skills
+  ./studio help                    Show commands
+
+STUDIO_ROOT defaults to $HOME/studio-x-private. Keep it outside Git checkouts.
+Install uv first: https://docs.astral.sh/uv/getting-started/installation/
+EOF
+}
+
+command=${1:-help}
+if [ "$#" -gt 0 ]; then shift; fi
+case "$command" in
+    help|-h|--help) usage; exit 0 ;;
+    setup|ui|list|create|provision|prepare|start|resume|test|catalogue) ;;
+    *) usage >&2; exit 2 ;;
+esac
+if ! command -v uv >/dev/null 2>&1; then
+    echo "uv is required. Install it from https://docs.astral.sh/uv/getting-started/installation/" >&2
+    exit 127
+fi
+case "$command" in
+    setup) exec uv sync --locked "$@" ;;
+    ui) exec uv run --locked python -m studio_x.command_center --root "$STUDIO_ROOT" "$@" ;;
+    list|create) exec uv run --locked python -m studio_x.workspaces --root "$STUDIO_ROOT" "$command" "$@" ;;
+    provision|prepare) exec uv run --locked python -m studio_x.claude_handoff --root "$STUDIO_ROOT" "$command" "$@" ;;
+    start|resume) exec uv run --locked python -m studio_x.session --root "$STUDIO_ROOT" "$command" "$@" ;;
+    test) exec uv run --locked python -m unittest discover -s tests_studio_x -v "$@" ;;
+    catalogue) exec uv run --locked python -m studio_x.catalog --root . "$@" ;;
+esac
