@@ -102,7 +102,7 @@ class CommandCenterTest(unittest.TestCase):
         fields = {"csrf": token, "project_id": "alpha", "handoff_id": plan["id"]}
         url = "/?project=alpha&handoff=" + plan["id"]
         with patch("studio_x.terminal_launch.sys.platform", "darwin"), patch(
-                "studio_x.terminal_launch.subprocess.run") as run:
+                "studio_x.terminal_launch._run_osascript") as run:
             self.assertNotIn("Open Claude in Terminal", self.request(path=url)[2])
             self.assertEqual(self.request("POST", "/open-terminal", fields)[0], 400)
             self.server.app.terminal.enabled = True

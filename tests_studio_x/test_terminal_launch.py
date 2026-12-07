@@ -27,7 +27,7 @@ class TerminalLaunchTest(unittest.TestCase):
     def test_explicit_launch_opens_fixed_tracked_command_and_is_not_replayed(self):
         launcher = TerminalLaunch(self.history, enabled=True)
         with patch("studio_x.terminal_launch.sys.platform", "darwin"), patch(
-                "studio_x.terminal_launch.subprocess.run") as run:
+                "studio_x.terminal_launch._run_osascript") as run:
             result = launcher.request("alpha", self.plan["id"])
             self.assertEqual(result["state"], "terminal_requested")
             args = run.call_args.args[0]
@@ -44,7 +44,7 @@ class TerminalLaunchTest(unittest.TestCase):
 
     def test_disabled_or_changed_workspace_does_not_open_terminal(self):
         with patch("studio_x.terminal_launch.sys.platform", "darwin"), patch(
-                "studio_x.terminal_launch.subprocess.run") as run:
+                "studio_x.terminal_launch._run_osascript") as run:
             with self.assertRaises(ValueError):
                 TerminalLaunch(self.history).request("alpha", self.plan["id"])
             (Path(self.plan["cwd"]) / "project.yaml").write_text("changed")
@@ -56,7 +56,7 @@ class TerminalLaunchTest(unittest.TestCase):
         import subprocess
         launcher = TerminalLaunch(self.history, enabled=True)
         with patch("studio_x.terminal_launch.sys.platform", "darwin"), patch(
-                "studio_x.terminal_launch.subprocess.run", side_effect=subprocess.TimeoutExpired("osascript", 10)) as run:
+                "studio_x.terminal_launch._run_osascript", side_effect=subprocess.TimeoutExpired("osascript", 10)) as run:
             with self.assertRaises(subprocess.TimeoutExpired):
                 launcher.request("alpha", self.plan["id"])
             self.assertEqual(launcher.get("alpha", self.plan["id"])["state"], "dispatch_unconfirmed")

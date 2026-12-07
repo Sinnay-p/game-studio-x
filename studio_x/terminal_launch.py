@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import shlex
-import subprocess
+from subprocess import run as _run_osascript
 import sys
 from pathlib import Path
 
@@ -79,7 +79,7 @@ class TerminalLaunch:
         claim = _sealed({**binding, "requested_at": _now()})
         _publish(path / "claim.json", claim)
         # A timeout may still have opened Terminal. Do not retry automatically.
-        subprocess.run(["/usr/bin/osascript", "-e", _SCRIPT, command], check=True,
+        _run_osascript(["/usr/bin/osascript", "-e", _SCRIPT, command], check=True,
                        capture_output=True, timeout=10)
         _publish(path / "receipt.json", _sealed({**binding, "claim_sha256": claim["sha256"],
                                                 "dispatched_at": _now()}))
