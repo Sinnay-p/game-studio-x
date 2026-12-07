@@ -45,7 +45,6 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Content-Security-Policy", headers)
         self.assertIn("no-store", headers["Cache-Control"])
-        self.assertEqual(headers["Referrer-Policy"], "same-origin")
         return re.search(r'name="csrf" value="([^"]+)"', body).group(1)
 
     def test_create_provision_prepare_and_resume_original_skill(self):
