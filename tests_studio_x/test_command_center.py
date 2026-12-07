@@ -4,6 +4,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 from studio_x.command_center import make_server
@@ -92,6 +93,29 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(self.request("POST", "/create", {**fields, "csrf": "bad"})[0], 403)
         self.assertEqual(self.request(headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(self.store.list_projects(), [])
+
+    def test_terminal_dispatch_requires_opt_in_and_same_origin(self):
+        token = self.token()
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.server.app.provisioner.provision("alpha")
+        plan = self.server.app.handoff.prepare("alpha", "start")
+        fields = {"csrf": token, "project_id": "alpha", "handoff_id": plan["id"]}
+        url = "/?project=alpha&handoff=" + plan["id"]
+        with patch("studio_x.terminal_launch.sys.platform", "darwin"), patch(
+                "studio_x.terminal_launch.subprocess.run") as run:
+            self.assertNotIn("Open Claude in Terminal", self.request(path=url)[2])
+            self.assertEqual(self.request("POST", "/open-terminal", fields)[0], 400)
+            self.server.app.terminal.enabled = True
+            self.assertIn("Open Claude in Terminal", self.request(path=url)[2])
+            self.assertEqual(self.request("POST", "/open-terminal", fields,
+                             {"Origin": "https://evil.example"})[0], 403)
+            self.assertEqual(self.request("POST", "/open-terminal", {**fields, "csrf": "bad"})[0], 403)
+            run.assert_not_called()
+            self.assertEqual(self.request("POST", "/open-terminal", fields)[0], 303)
+            self.assertIn("Terminal open requested", self.request(path=url)[2])
+            self.assertEqual(self.request("POST", "/open-terminal", fields)[0], 400)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(self.server.app.history.get("alpha", plan["id"])["state"], "prepared")
 
     def test_html_escapes_title_and_rejects_traversal(self):
         token = self.token()

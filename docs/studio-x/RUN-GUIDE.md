@@ -33,6 +33,7 @@ Run from the control-plane checkout (or call the script by its absolute path).
 | --- | --- |
 | `./studio setup` | Install the locked uv environment. |
 | `./studio ui` | Start the local browser UI at http://127.0.0.1:8765. |
+| `./studio ui --native-terminal` | Opt in to opening prepared Claude sessions in macOS Terminal from the local UI. |
 | `./studio ui --port 8766` | Start on an alternative local port. |
 | `./studio list` | List registered games. |
 | `./studio create ID --title "Game title" --engine godot` | Create a private game workspace; engines: godot, unity, unreal, web. |
@@ -46,7 +47,7 @@ Run from the control-plane checkout (or call the script by its absolute path).
 | `./studio catalogue` | Print the original agent and skill catalogue as JSON. |
 | `./studio help` | Show the launcher commands. |
 
-Use `ID` as a placeholder for your game's project ID. Start and resume require an interactive terminal and an installed, authenticated Claude Code CLI. The browser prepares an exact tracked launch command and displays persistent session history; it does not directly start Claude or a playable game. Stop the browser server with Ctrl+C; game data is retained. For a different workspace, set an absolute private `STUDIO_ROOT` before invoking the launcher. Python 3.12 is the local default, and the locked environment supports Python 3.10+.
+Use `ID` as a placeholder for your game's project ID. Start and resume require an interactive terminal and an installed, authenticated Claude Code CLI. The browser prepares an exact tracked launch command and displays persistent session history. On macOS, explicitly opt in with `./studio ui --native-terminal` to open a prepared session in Terminal; Claude still runs interactively there. The browser does not launch a playable game. Stop the browser server with Ctrl+C; game data is retained. For a different workspace, set an absolute private `STUDIO_ROOT` before invoking the launcher. Python 3.12 is the local default, and the locked environment supports Python 3.10+.
 
 ## 1. Manual prerequisites (macOS or Linux)
 
