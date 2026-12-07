@@ -53,6 +53,8 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(self.invoke("start", "alpha", "brainstorm", "--arguments", "city game").returncode, 0)
         self.assertEqual(self.log.read_text().splitlines()[-5:],
                          ["start", "alpha", "brainstorm", "--arguments", "city game"])
+        self.assertEqual(self.invoke("launch", "alpha", "abc").returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines()[-3:], ["launch", "alpha", "abc"])
         self.assertEqual(self.invoke("resume", "alpha").returncode, 0)
         self.assertEqual(self.log.read_text().splitlines()[-2:], ["resume", "alpha"])
 

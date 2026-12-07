@@ -64,14 +64,30 @@ class ClaudeHandoff:
         _publish(self._folder(project_id, create=True) / f"{record['id']}.json", record)
         return record
 
-    def get(self, project_id: str, handoff_id: str) -> dict[str, Any]:
-        """Verify the persisted handoff and clean initial snapshot before manual use."""
+    def read_record(self, project_id: str, handoff_id: str) -> dict[str, Any]:
+        """Read immutable handoff metadata without requiring an unchanged game."""
         name = _run_id(handoff_id)
         record = _read(self._folder(project_id) / f"{name}.json")
         if (record.get("sha256") != _hash({k: v for k, v in record.items() if k != "sha256"})
                 or record.get("id") != name or record.get("project_id") != project_id
                 or record.get("status") != "operator_handoff_only"):
             raise ValueError("Invalid handoff record")
+        from uuid import UUID
+        try:
+            session_id = str(UUID(record["session_id"]))
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise ValueError("Invalid session identity") from exc
+        cwd = str(self.workspaces._project(project_id) / "source")
+        argv = self._argv(session_id)
+        if (record.get("cwd") != cwd or record.get("argv") != argv
+                or record.get("session_id") != session_id
+                or record.get("command") != "cd " + shlex.quote(cwd) + " && " + shlex.join(argv)):
+            raise ValueError("Invalid handoff command")
+        return record
+
+    def get(self, project_id: str, handoff_id: str) -> dict[str, Any]:
+        """Revalidate original snapshot before launching a prepared session."""
+        record = self.read_record(project_id, handoff_id)
         plan = self._plan(project_id, record.get("skill"), record.get("arguments"))
         if any(record.get(k) != v for k, v in plan.items()):
             raise ValueError("Handoff snapshot mismatch")

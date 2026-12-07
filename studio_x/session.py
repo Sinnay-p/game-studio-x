@@ -9,6 +9,7 @@ import sys
 
 from studio_x.claude_handoff import ClaudeHandoff
 from studio_x.upstream import UpstreamProvisioner
+from studio_x.session_history import SessionHistory
 from studio_x.workspaces import WorkspaceStore, _read
 
 
@@ -34,6 +35,9 @@ def main() -> int:
     start.add_argument("project_id")
     start.add_argument("skill", nargs="?", default="start")
     start.add_argument("--arguments", default="")
+    launch = commands.add_parser("launch")
+    launch.add_argument("project_id")
+    launch.add_argument("handoff_id")
     commands.add_parser("resume").add_argument("project_id")
     args = parser.parse_args()
     if not sys.stdin.isatty() or not sys.stdout.isatty():
@@ -42,14 +46,17 @@ def main() -> int:
         parser.exit(2, "Claude Code is required. Install and authenticate it first.\n")
     try:
         store = WorkspaceStore(args.root)
-        if args.command == "start":
-            plan = ClaudeHandoff(UpstreamProvisioner(store, args.checkout)).prepare(
-                args.project_id, args.skill, args.arguments)
-            cwd, argv = Path(plan["cwd"]), plan["argv"]
+        if args.command in ("start", "launch"):
+            handoff = ClaudeHandoff(UpstreamProvisioner(store, args.checkout))
+            plan = (handoff.prepare(args.project_id, args.skill, args.arguments)
+                    if args.command == "start" else handoff.get(args.project_id, args.handoff_id))
             print("Enter this original skill prompt after Claude opens:\n" +
                   plan["initial_prompt"], flush=True)
-        else:
-            cwd, argv = resume_command(store, args.project_id)
+            print(f"Starting interactive Claude in {plan['cwd']}. Review its permission prompts.",
+                  flush=True)
+            result = SessionHistory(handoff).launch(args.project_id, plan["id"])
+            return result["exit_code"]
+        cwd, argv = resume_command(store, args.project_id)
         print(f"Starting interactive Claude in {cwd}. Review its permission prompts.", flush=True)
         return subprocess.call(argv, cwd=cwd)
     except KeyboardInterrupt:

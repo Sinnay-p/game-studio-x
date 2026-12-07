@@ -21,3 +21,7 @@ The current tests exercise the real HTTP workflow and original framework provisi
 ## Browser form troubleshooting
 
 If a previous version shows `Cross-origin actions are not permitted` for a local form, update the checkout, stop the old server with Ctrl+C, restart `./studio ui`, and reload the page to obtain a fresh form token. Use a single loopback address throughout the session (`http://127.0.0.1:8765` or `http://localhost:8765`), without a proxy or tunnel. The same-origin referrer policy preserves native form Origin metadata while suppressing cross-origin referrers. Host, Origin, fetch-site and CSRF checks remain enforced.
+
+## Tracked sessions
+
+After preparing a session in the browser, copy the tracked `./studio launch ID HANDOFF_ID` command shown on the page into your terminal. It rechecks the clean initial snapshot and claims that exact handoff once before launching interactive Claude. Reload the page to see the durable claim or observed exit code. `./studio start ID` also records its initial launch. An unresolved claim may represent an active process, a startup failure, or interruption; it is not automatically replayed. Resume explicitly in the owning workspace after checking your terminal. The manual fallback and resume commands do not track process outcomes. No transcripts, model spend, or task success are inferred. This is not a browser-side process launcher or an unattended sandbox.
