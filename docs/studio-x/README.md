@@ -30,3 +30,7 @@ python3 -m unittest discover -s tests_studio_x -v
 The original catalogue remains dependency-free. The metadata command safely parses YAML frontmatter, rejects duplicate keys, anchors, malformed metadata, name mismatches and invalid explicit alias graphs. It recognizes only disabled-model skills with a sole `Skill(target)` allowed-tool declaration as alias candidates; it does not infer general semantic equivalence or validate executable dependencies. Every entry remains `not_authorized` for execution. The CI inventory checks are lower bounds for the upstream 1.3.0 baseline (49 agents and 78 skill entrypoints including aliases). No credentials, models or game assets are required.
 
 M1 completion requires successful CI and review. Runtime capability authorization, transitive dependency fingerprints and actual provider execution remain separate future work.
+
+## Run the studio
+
+See [Run and continue a game](RUN-GUIDE.md) for the operator-controlled Claude Code pilot and the next development steps.

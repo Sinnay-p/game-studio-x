@@ -1,0 +1,74 @@
+# Studio X — run and continue a game
+
+Status: interactive operator pilot. The control plane provisions the original Claude Code Game Studios framework and prepares a verified initial handoff. It does not launch Claude, execute unattended tasks, enforce live model spend or certify a completed game.
+
+## 1. Prerequisites (macOS or Linux)
+
+- Git, Python 3.10+ and a local filesystem supporting hard links and atomic directory replacement.
+- Claude Code installed and authenticated with your own account. See https://code.claude.com/docs/en/overview and https://code.claude.com/docs/en/cli-reference. Check `claude --version` and `claude --help` for the flags below. Install Godot/Unity/Unreal or Node.js as required by the original studio's setup workflow.
+- Use an external private workspace root, never inside this public checkout. Review the upstream hook and permission settings before trusting the project. Claude Code runs as your OS user; the control plane is not an OS sandbox. Do not use valuable credentials, unrestricted MCP, or production secrets in a pilot.
+
+```sh
+git clone https://github.com/Sinnay-p/game-studio-x.git
+cd game-studio-x
+git switch main
+git pull --ff-only
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-studio-x.txt
+python -m unittest discover -s tests_studio_x -v
+export STUDIO_ROOT="$HOME/studio-x-private"
+```
+
+A full clone is required (pinned upstream history). Before the handoff PR merges, check out its branch instead of main.
+
+## 2. Create and provision a new game
+
+Run these from the control-plane checkout, not from the game directory:
+
+```sh
+python -m studio_x.workspaces --root "$STUDIO_ROOT" create below-zero --title "Below Zero" --engine godot
+python -m studio_x.claude_handoff --root "$STUDIO_ROOT" provision below-zero > /tmp/studio-provision.json
+python -m studio_x.claude_handoff --root "$STUDIO_ROOT" prepare below-zero start
+```
+
+The last command prints JSON with a `command`, `initial_prompt`, `session_id` and handoff ID. Review the command, run it manually in your terminal, and type `/start` inside Claude. It uses the original project's settings and skills. No skill arguments are passed through a shell. The command opts out of browser integration and uses strict MCP configuration. Managed settings may still apply; review Claude's effective permissions. Do not use bypass permissions. The selected engine is registry intent until configured through the original studio.
+
+For example, to start with a concept instead of onboarding, prepare a different new handoff on an unchanged, freshly provisioned workspace:
+
+```sh
+python -m studio_x.claude_handoff --root "$STUDIO_ROOT" prepare below-zero brainstorm --arguments "persistent city survival simulation"
+```
+
+Type the displayed `initial_prompt` into the interactive session.
+
+## 3. Continue the game
+
+Use the original studio workflow inside Claude. Start with `/start` or `/brainstorm`, follow the actual recommended next step, use `/prototype` for a playable experiment, and `/next-step` to discover the next gate. In studio mode the original `/design-system`, `/create-stories`, `/dev-story`, `/team-qa` and other skills coordinate the original agents. Keep human decisions and approvals in that workflow; do not assume a skipped question is approval.
+
+Once you edit the game, do not reprovision or use clean-snapshot verification as a requirement for continuing. Resume the same Claude session from its game directory:
+
+```sh
+cd "$STUDIO_ROOT/projects/below-zero/source"
+claude --permission-mode default --setting-sources project --no-chrome --strict-mcp-config --continue
+```
+
+Or resume the known session ID with `--resume SESSION_ID` instead of `--continue`. Never use a session from another game. Review the current project configuration and changes before proceeding. If a skill requires Git, initialize a separate **private** Git repository in this game directory after the initial handoff; do not add a public remote or publish game data. Original workflow artifacts and session history live in the game and Claude Code respectively; Studio X does not yet ingest actual session transcripts or receipts automatically.
+
+## 4. Manage more games
+
+From the control-plane checkout:
+
+```sh
+python -m studio_x.workspaces --root "$STUDIO_ROOT" list
+python -m studio_x.workspaces --root "$STUDIO_ROOT" show below-zero
+python -m studio_x.workspaces --root "$STUDIO_ROOT" create second-game --title "Second Game" --engine web
+python -m studio_x.claude_handoff --root "$STUDIO_ROOT" provision second-game > /tmp/studio-second.json
+python -m studio_x.claude_handoff --root "$STUDIO_ROOT" prepare second-game start
+```
+
+Keep each game in its own terminal/session and never copy private game assets to the public framework repo. Initial handoffs are deliberately rejected after the snapshot changes; continuing a real project uses the original interactive Claude workflow, not another clean handoff.
+
+## 5. Continue developing Studio X itself
+
+Read ROADMAP.md, WORKSPACES.md, EXECUTION.md and UPSTREAM.md in this directory. The next control-plane milestone is an isolated, credential-scoped live provider adapter with actual timeout, cancellation, budget and receipt evidence. Do not treat fixture results or handoff records as executed agent work. The Command Center and automated native builds are not implemented yet.
