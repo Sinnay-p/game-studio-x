@@ -45,6 +45,7 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Content-Security-Policy", headers)
         self.assertIn("no-store", headers["Cache-Control"])
+        self.assertEqual(headers["Referrer-Policy"], "same-origin")
         return re.search(r'name="csrf" value="([^"]+)"', body).group(1)
 
     def test_create_provision_prepare_and_resume_original_skill(self):
@@ -78,6 +79,10 @@ class CommandCenterTest(unittest.TestCase):
         fields = {"csrf": token, "project_id": "alpha", "title": "Alpha", "engine": "godot"}
         self.assertEqual(self.request("POST", "/create", fields,
                          {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.request("POST", "/create", fields,
+                         {"Origin": "null", "Sec-Fetch-Site": "same-origin"})[0], 403)
+        self.assertEqual(self.request("POST", "/create", fields,
+                         {"Origin": f"http://{self.host}", "Sec-Fetch-Site": "cross-site"})[0], 403)
         self.assertEqual(self.request("POST", "/create", {**fields, "csrf": "bad"})[0], 403)
         self.assertEqual(self.request(headers={"Host": "evil.example"})[0], 403)
         self.assertEqual(self.store.list_projects(), [])
