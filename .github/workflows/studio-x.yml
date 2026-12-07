@@ -10,6 +10,8 @@ jobs:
   catalogue:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      UV_PYTHON: ${{ matrix.python }}
     strategy:
       matrix:
         python: ['3.10', '3.12']
@@ -22,13 +24,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install uv==0.10.0
-      - name: Generate initial uv lock
-        run: |
-          uv lock
-          echo STUDIO_X_LOCK_BEGIN
-          cat uv.lock
-          echo STUDIO_X_LOCK_END
       - run: ./studio setup
+      - run: uv run --locked python -c 'import sys; assert sys.version.startswith("${{ matrix.python }}.")'
       - name: Prepare offline container test image
         run: |
           docker pull ubuntu:24.04
