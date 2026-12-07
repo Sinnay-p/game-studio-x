@@ -11,6 +11,7 @@ import subprocess
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from studio_x.claude_handoff import ClaudeHandoff
+from studio_x.agent_activity import AgentActivity
 from studio_x.metadata import validate_catalogue
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
@@ -64,6 +65,7 @@ class CommandCenter:
         self.provisioner = UpstreamProvisioner(self.store, checkout)
         self.handoff = ClaudeHandoff(self.provisioner)
         self.history = SessionHistory(self.handoff)
+        self.activity = AgentActivity(self.handoff)
         self.terminal = TerminalLaunch(self.history, enabled=native_terminal)
         self.token = secrets.token_urlsafe(32)
 
@@ -124,9 +126,11 @@ class CommandCenter:
                   if entry["kind"] == "skill"]
         options = "".join(f'<option value="{_e(skill)}"{" selected" if skill == "start" else ""}>/{_e(skill)}</option>' for skill in skills)
         session = ""
+        activity = ""
         if handoff_id:
             plan = self.handoff.read_record(pid, handoff_id)
             state = self.history.get(pid, handoff_id)
+            activity = self._activity_panel(pid, handoff_id)
             launcher = str(self.provisioner.checkout / "studio")
             launch = "STUDIO_ROOT=" + shlex.quote(str(self.store.root)) + " " + shlex.join(
                 [launcher, "launch", pid, handoff_id])
@@ -164,8 +168,30 @@ class CommandCenter:
         <form method="post" action="/prepare">{self.hidden(pid)}
         <div class="field"><label for="skill">Original skill</label><select id="skill" name="skill">{options}</select></div>
         <div class="field"><label for="arguments">Skill arguments (optional)</label><input id="arguments" name="arguments" maxlength="4000" placeholder="Persistent city survival simulation"></div>
-        <button type="submit">Prepare Claude session</button></form></section>{session}{history}
-        <section><h2>Continue an existing game</h2><p>Resume the most recent session from this game directory only, or use its known session ID with <code>--resume</code>. Review effective Claude permissions before running.</p><pre><code>{_e(resume)}</code></pre><small>The Command Center shows initial launch records, not live activity or resumed-session telemetry. It does not launch playable builds yet.</small></section>"""
+        <button type="submit">Prepare Claude session</button></form></section>{session}{activity}{history}
+        <section><h2>Continue an existing game</h2><p>Resume the most recent session from this game directory only, or use its known session ID with <code>--resume</code>. Review effective Claude permissions before running.</p><pre><code>{_e(resume)}</code></pre><small>The Command Center shows initial launch records and recent upstream audit events for a selected session, not a live process monitor. It does not launch playable builds yet.</small></section>"""
+
+    def _activity_panel(self, project_id: str, handoff_id: str) -> str:
+        refresh = _e(_url(project_id, handoff_id))
+        head = f'<section><h2>Agent activity</h2><p><a href="{refresh}">Refresh activity</a></p>'
+        try:
+            observation = self.activity.read(project_id, handoff_id)
+        except (OSError, ValueError):
+            return head + '<p role="status">Agent audit log unavailable or unsafe to read.</p></section>'
+        events = observation["events"]
+        if not events:
+            message = ("No audit log recorded yet." if observation["state"] == "not_recorded"
+                       else "No matching events in the recent audit window.")
+            body = f'<p class="muted">{message}</p>'
+        else:
+            rows = []
+            for event in reversed(events):
+                verb = "Invoked" if event["event"] == "invoked" else "Completed"
+                rows.append(f'<li><strong>{_e(event["agent"])}</strong> — {verb}<small>{_e(event["timestamp"])} · upstream local time</small></li>')
+            body = '<ol class="steps">' + "".join(rows) + '</ol>'
+        if observation["truncated"]:
+            body += '<p class="muted">Recent window only; older records may be omitted.</p>'
+        return head + '<p class="muted">Original studio hook observations, not proof of running agents or completed game tasks.</p>' + body + '</section>'
 
     def mutate(self, route: str, fields: dict[str, str]) -> str:
         pid = _project_id(fields.get("project_id"))

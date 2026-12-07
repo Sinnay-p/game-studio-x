@@ -81,6 +81,25 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(self.store.get_project("alpha")["title"], "Alpha")
         self.assertEqual(self.store.list_runs("alpha"), [])
 
+    def test_selected_session_displays_only_its_original_audit_events(self):
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.server.app.provisioner.provision("alpha")
+        first = self.server.app.handoff.prepare("alpha", "start")
+        other = self.server.app.handoff.prepare("alpha", "brainstorm")
+        log = self.root / "projects/alpha/source/production/session-logs/agent-audit.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(f"20261208_010203 | {first['session_id']} | Agent invoked: qa-lead\n"
+                       f"20261208_010204 | {other['session_id']} | Agent invoked: art-director\n"
+                       f"20261208_010205 | {first['session_id']} | Agent completed: qa-lead\n")
+        status, _, page = self.request(path="/?project=alpha&handoff=" + first["id"])
+        self.assertEqual(status, 200)
+        self.assertIn("Agent activity", page)
+        self.assertIn("Refresh activity", page)
+        self.assertIn("qa-lead</strong> — Completed", page)
+        self.assertIn("qa-lead</strong> — Invoked", page)
+        self.assertNotIn("art-director</strong>", page)
+        self.assertIn("not proof of running agents", page)
+
     def test_rejects_cross_origin_invalid_host_and_missing_token(self):
         token = self.token()
         fields = {"csrf": token, "project_id": "alpha", "title": "Alpha", "engine": "godot"}
