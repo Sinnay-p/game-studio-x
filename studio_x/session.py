@@ -1,0 +1,62 @@
+"""Explicit, interactive local Claude sessions for a trusted game owner."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from studio_x.claude_handoff import ClaudeHandoff
+from studio_x.upstream import UpstreamProvisioner
+from studio_x.workspaces import WorkspaceStore, _read
+
+
+def resume_command(store: WorkspaceStore, project_id: str) -> tuple[Path, list[str]]:
+    """Resume in a provisioned game directory, including after legitimate edits."""
+    store.get_project(project_id)
+    project = store._project(project_id)
+    receipt = _read(project / "upstream.json")
+    if receipt.get("project_id") != project_id:
+        raise ValueError("Provisioning receipt belongs to a different project")
+    return project / "source", [
+        "claude", "--permission-mode", "default", "--setting-sources",
+        "project", "--no-chrome", "--strict-mcp-config", "--continue",
+    ]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--checkout", type=Path, default=Path.cwd())
+    commands = parser.add_subparsers(dest="command", required=True)
+    start = commands.add_parser("start")
+    start.add_argument("project_id")
+    start.add_argument("skill", nargs="?", default="start")
+    start.add_argument("--arguments", default="")
+    commands.add_parser("resume").add_argument("project_id")
+    args = parser.parse_args()
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        parser.exit(2, "Use an interactive terminal; unattended execution is not enabled.\n")
+    if not shutil.which("claude"):
+        parser.exit(2, "Claude Code is required. Install and authenticate it first.\n")
+    try:
+        store = WorkspaceStore(args.root)
+        if args.command == "start":
+            plan = ClaudeHandoff(UpstreamProvisioner(store, args.checkout)).prepare(
+                args.project_id, args.skill, args.arguments)
+            cwd, argv = Path(plan["cwd"]), plan["argv"]
+            print("Enter this original skill prompt after Claude opens:\n" +
+                  plan["initial_prompt"], flush=True)
+        else:
+            cwd, argv = resume_command(store, args.project_id)
+        print(f"Starting interactive Claude in {cwd}. Review its permission prompts.", flush=True)
+        return subprocess.call(argv, cwd=cwd)
+    except KeyboardInterrupt:
+        return 130
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        parser.exit(2, f"session error: {exc}\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

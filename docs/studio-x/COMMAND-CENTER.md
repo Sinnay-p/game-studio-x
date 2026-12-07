@@ -8,10 +8,11 @@ From the control-plane checkout (full clone, Python 3.10+ and requirements insta
 
 ```sh
 export STUDIO_ROOT="$HOME/studio-x-private"
-python -m studio_x.command_center --root "$STUDIO_ROOT"
+./studio setup
+./studio ui
 ```
 
-Open http://127.0.0.1:8765 in a browser. Use Create a game, Provision original studio, then Prepare Claude session. Copy the generated terminal command and skill prompt; Claude Code must be installed and authenticated. After changing files, resume the existing game session instead of preparing a clean-snapshot handoff again. Keep the server running in its terminal; Ctrl+C stops it. Use --port 8766 if the default is occupied.
+Open http://127.0.0.1:8765 in a browser. Use Create a game, Provision original studio, then Prepare Claude session. Copy the generated terminal command and skill prompt; Claude Code must be installed and authenticated. After changing files, resume the existing game session instead of preparing a clean-snapshot handoff again. Keep the server running in its terminal; Ctrl+C stops it. Use `./studio ui --port 8766` if the default is occupied.
 
 The pilot is bound to loopback only, uses POST plus a per-process CSRF token for mutations, checks Host and Origin, escapes dynamic HTML and has no external assets or dependencies beyond the existing Python requirements. It is intended for a trusted local owner; it is not an authenticated multi-user server. Do not expose it through a proxy, tunnel or LAN. No automatic execution or credential entry is provided. Game data and prompts remain in the private workspace, not the public fork.
 
