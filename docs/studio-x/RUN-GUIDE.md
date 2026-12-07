@@ -72,3 +72,7 @@ Keep each game in its own terminal/session and never copy private game assets to
 ## 5. Continue developing Studio X itself
 
 Read ROADMAP.md, WORKSPACES.md, EXECUTION.md and UPSTREAM.md in this directory. The next control-plane milestone is an isolated, credential-scoped live provider adapter with actual timeout, cancellation, budget and receipt evidence. Do not treat fixture results or handoff records as executed agent work. The Command Center and automated native builds are not implemented yet.
+
+## 6. Verify the local process runtime
+
+See [PROCESS-RUNTIME.md](PROCESS-RUNTIME.md) for a trusted diagnostic command and current supervision limits. This is not yet a live-agent launcher.
