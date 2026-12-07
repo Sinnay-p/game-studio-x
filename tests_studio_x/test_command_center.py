@@ -1,0 +1,97 @@
+import http.client
+import re
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.parse import urlencode
+
+from studio_x.command_center import make_server
+from studio_x.workspaces import WorkspaceStore
+
+
+class CommandCenterTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "private"
+        self.store = WorkspaceStore(self.root)
+        self.server = make_server(self.root, Path(__file__).resolve().parents[1], port=0)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.close_server)
+        self.port = self.server.server_address[1]
+        self.host = f"127.0.0.1:{self.port}"
+
+    def close_server(self):
+        self.server.shutdown()
+        self.thread.join(timeout=5)
+        self.server.server_close()
+
+    def request(self, method="GET", path="/", fields=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            body = urlencode(fields) if fields is not None else None
+            request_headers = {"Content-Type": "application/x-www-form-urlencoded"} if body is not None else {}
+            request_headers.update(headers or {})
+            conn.request(method, path, body=body, headers=request_headers)
+            response = conn.getresponse()
+            return response.status, dict(response.getheaders()), response.read().decode()
+        finally:
+            conn.close()
+
+    def token(self):
+        status, headers, body = self.request()
+        self.assertEqual(status, 200)
+        self.assertIn("Content-Security-Policy", headers)
+        self.assertIn("no-store", headers["Cache-Control"])
+        return re.search(r'name="csrf" value="([^"]+)"', body).group(1)
+
+    def test_create_provision_prepare_and_resume_original_skill(self):
+        token = self.token()
+        status, headers, _ = self.request("POST", "/create",
+            {"csrf": token, "project_id": "alpha", "title": "Alpha", "engine": "godot"})
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/?project=alpha")
+        status, _, page = self.request(path=headers["Location"])
+        self.assertEqual(status, 200)
+        self.assertIn("Provision original studio", page)
+        status, _, _ = self.request("POST", "/provision", {"csrf": token, "project_id": "alpha"})
+        self.assertEqual(status, 303)
+        self.assertTrue((self.root / "projects/alpha/source/.claude/skills/start/SKILL.md").is_file())
+        status, _, page = self.request(path="/?project=alpha")
+        self.assertIn("Prepare Claude session", page)
+        self.assertIn("--continue", page)
+        status, headers, _ = self.request("POST", "/prepare", {
+            "csrf": token, "project_id": "alpha", "skill": "brainstorm", "arguments": "city survival"})
+        self.assertEqual(status, 303)
+        status, _, page = self.request(path=headers["Location"])
+        self.assertEqual(status, 200)
+        self.assertIn("/brainstorm city survival", page)
+        self.assertIn("--session-id", page)
+        self.assertIn("No Claude process has been launched", page)
+        self.assertEqual(self.store.get_project("alpha")["title"], "Alpha")
+        self.assertEqual(self.store.list_runs("alpha"), [])
+
+    def test_rejects_cross_origin_invalid_host_and_missing_token(self):
+        token = self.token()
+        fields = {"csrf": token, "project_id": "alpha", "title": "Alpha", "engine": "godot"}
+        self.assertEqual(self.request("POST", "/create", fields,
+                         {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.request("POST", "/create", {**fields, "csrf": "bad"})[0], 403)
+        self.assertEqual(self.request(headers={"Host": "evil.example"})[0], 403)
+        self.assertEqual(self.store.list_projects(), [])
+
+    def test_html_escapes_title_and_rejects_traversal(self):
+        token = self.token()
+        status, _, _ = self.request("POST", "/create", {"csrf": token, "project_id": "alpha",
+                                      "title": "<script>alert(1)</script>", "engine": "web"})
+        self.assertEqual(status, 303)
+        _, _, page = self.request(path="/?project=alpha")
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", page)
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertEqual(self.request(path="/?project=..%2Fescape")[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()
