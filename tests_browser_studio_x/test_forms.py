@@ -1,0 +1,51 @@
+"""Browser-level regression for the local Command Center's native forms."""
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+from studio_x.command_center import make_server
+from studio_x.workspaces import WorkspaceStore
+
+
+class BrowserFormTest(unittest.TestCase):
+    def test_native_form_workflow_on_both_loopback_hosts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "private"
+            with make_server(root, Path(__file__).resolve().parents[1], port=0) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with sync_playwright() as pw:
+                        browser = pw.chromium.launch()
+                        try:
+                            for i, host in enumerate(("127.0.0.1", "localhost")):
+                                with self.subTest(host=host):
+                                    page = browser.new_page()
+                                    page.set_default_timeout(15000)
+                                    page.goto(f"http://{host}:{server.server_port}/")
+                                    pid = f"browser-{i}"
+                                    page.get_by_label("Game title").fill("Browser Game")
+                                    page.get_by_label("Project ID").fill(pid)
+                                    with page.expect_response(lambda r: r.request.method == "POST") as pending:
+                                        page.get_by_role("button", name="Create game").click()
+                                    response = pending.value
+                                    self.assertEqual(response.status, 303, "Native create form rejected; Origin=" +
+                                                     str(response.request.header_value("origin")))
+                                    page.get_by_role("button", name="Provision original studio").click()
+                                    page.get_by_role("button", name="Prepare Claude session").click()
+                                    page.get_by_text("Session prepared", exact=True).wait_for()
+                                    self.assertIn("/start", page.locator("pre").nth(1).inner_text())
+                                    self.assertEqual(WorkspaceStore(root).get_project(pid)["title"], "Browser Game")
+                                    page.close()
+                        finally:
+                            browser.close()
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()
