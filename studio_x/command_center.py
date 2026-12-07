@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from studio_x.claude_handoff import ClaudeHandoff
 from studio_x.metadata import validate_catalogue
+from studio_x.session_history import SessionHistory
 from studio_x.upstream import UpstreamProvisioner
 from studio_x.workspaces import ENGINES, WorkspaceStore, _project_id, _read
 
@@ -61,6 +62,7 @@ class CommandCenter:
         self.store = WorkspaceStore(root)
         self.provisioner = UpstreamProvisioner(self.store, checkout)
         self.handoff = ClaudeHandoff(self.provisioner)
+        self.history = SessionHistory(self.handoff)
         self.token = secrets.token_urlsafe(32)
 
     def hidden(self, project_id: str | None = None) -> str:
@@ -121,18 +123,38 @@ class CommandCenter:
         options = "".join(f'<option value="{_e(skill)}"{" selected" if skill == "start" else ""}>/{_e(skill)}</option>' for skill in skills)
         session = ""
         if handoff_id:
-            plan = self.handoff.get(pid, handoff_id)
-            session = f"""<section><h2 class="status">Session prepared</h2><p>No Claude process has been launched. Review and copy the command into your terminal, then enter the original skill prompt in Claude Code.</p>
-            <h3>Terminal command</h3><pre><code>{_e(plan["command"])}</code></pre>
-            <h3>Claude prompt</h3><pre><code>{_e(plan["initial_prompt"])}</code></pre>
-            <small>Session ID: {_e(plan["session_id"])}</small></section>"""
+            plan = self.handoff.read_record(pid, handoff_id)
+            state = self.history.get(pid, handoff_id)
+            launcher = str(self.provisioner.checkout / "studio")
+            launch = "STUDIO_ROOT=" + shlex.quote(str(self.store.root)) + " " + shlex.join(
+                [launcher, "launch", pid, handoff_id])
+            if state["state"] == "prepared":
+                session = f"""<section><h2 class="status">Session prepared</h2><p>No Claude process has been launched by Studio X. Run the tracked command in an interactive terminal, then enter the original skill prompt in Claude Code. The initial snapshot is rechecked at launch.</p>
+                <h3>Terminal command</h3><pre><code>{_e(launch)}</code></pre>
+                <h3>Claude prompt</h3><pre><code>{_e(plan["initial_prompt"])}</code></pre>
+                <small>Session ID: {_e(plan["session_id"])}</small>
+                <details><summary>Untracked manual command (advanced)</summary><pre><code>{_e(plan["command"])}</code></pre></details></section>"""
+            else:
+                status = ("Exit code: " + str(state["exit_code"]) if state["state"] == "exited"
+                          else "Launch claimed; no exit recorded. Inspect your terminal before resuming.")
+                session = f'<section><h2>Session record</h2><p>{_e(status)}</p><small>Session ID: {_e(plan["session_id"])}</small></section>'
+        rows = []
+        for record in self.history.list(pid):
+            state = {"prepared": "Prepared (not observed running)",
+                     "launch_claimed": "Claimed; exit unknown",
+                     "exited": "Exited"}[record["state"]]
+            if record["state"] == "exited":
+                state += f' ({record["exit_code"]})'
+            rows.append(f'<li><a href="{_e(_url(pid, record["handoff_id"]))}">/{_e(record["skill"])}</a> — {_e(state)}<small>{_e(record["created_at"])}</small></li>')
+        history = '<section><h2>Session history</h2><p class="muted">Tracked initial launches only. An exit code is not proof of game-task completion.</p>' + (
+            '<ul class="steps">' + "".join(rows) + '</ul>' if rows else '<p>No sessions prepared yet.</p>') + '</section>'
         resume = "cd " + shlex.quote(str(source)) + " && claude --permission-mode default --setting-sources project --no-chrome --strict-mcp-config --continue"
         return title + f"""<section><h2>Original studio</h2><p class="status">Provisioning receipt present</p><p class="muted">The original studio owns game-development decisions. Initial handoffs require an unchanged snapshot; after editing, continue the existing Claude session instead.</p>
         <form method="post" action="/prepare">{self.hidden(pid)}
         <div class="field"><label for="skill">Original skill</label><select id="skill" name="skill">{options}</select></div>
         <div class="field"><label for="arguments">Skill arguments (optional)</label><input id="arguments" name="arguments" maxlength="4000" placeholder="Persistent city survival simulation"></div>
-        <button type="submit">Prepare Claude session</button></form></section>{session}
-        <section><h2>Continue an existing game</h2><p>Resume the most recent session from this game directory only, or use its known session ID with <code>--resume</code>. Review effective Claude permissions before running.</p><pre><code>{_e(resume)}</code></pre><small>The Command Center does not track live Claude sessions or launch playable builds yet.</small></section>"""
+        <button type="submit">Prepare Claude session</button></form></section>{session}{history}
+        <section><h2>Continue an existing game</h2><p>Resume the most recent session from this game directory only, or use its known session ID with <code>--resume</code>. Review effective Claude permissions before running.</p><pre><code>{_e(resume)}</code></pre><small>The Command Center shows initial launch records, not live activity or resumed-session telemetry. It does not launch playable builds yet.</small></section>"""
 
     def mutate(self, route: str, fields: dict[str, str]) -> str:
         pid = _project_id(fields.get("project_id"))

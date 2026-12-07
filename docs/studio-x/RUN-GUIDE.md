@@ -40,12 +40,13 @@ Run from the control-plane checkout (or call the script by its absolute path).
 | `./studio prepare ID SKILL --arguments "Your concept"` | Prepare a manual initial session, without launching Claude. Arguments are optional. |
 | `./studio start ID` | Start interactive Claude Code with the original /start prompt displayed. |
 | `./studio start ID brainstorm --arguments "Your concept"` | Launch an initial interactive session and display the selected original skill prompt. Enter it in Claude. |
+| `./studio launch ID HANDOFF_ID` | Launch an exact prepared session once from an interactive terminal; initial exit is recorded. |
 | `./studio resume ID` | Continue the most recent Claude session for this game, including after edits. |
 | `./studio test` | Run regression tests; Docker integration tests require the test image configuration described below. |
 | `./studio catalogue` | Print the original agent and skill catalogue as JSON. |
 | `./studio help` | Show the launcher commands. |
 
-Use `ID` as a placeholder for your game's project ID. Start and resume require an interactive terminal and an installed, authenticated Claude Code CLI. The browser does not directly launch Claude or a playable game. Stop the browser server with Ctrl+C; game data is retained. For a different workspace, set an absolute private `STUDIO_ROOT` before invoking the launcher. Python 3.12 is the local default, and the locked environment supports Python 3.10+.
+Use `ID` as a placeholder for your game's project ID. Start and resume require an interactive terminal and an installed, authenticated Claude Code CLI. The browser prepares an exact tracked launch command and displays persistent session history; it does not directly start Claude or a playable game. Stop the browser server with Ctrl+C; game data is retained. For a different workspace, set an absolute private `STUDIO_ROOT` before invoking the launcher. Python 3.12 is the local default, and the locked environment supports Python 3.10+.
 
 ## 1. Manual prerequisites (macOS or Linux)
 

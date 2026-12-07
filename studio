@@ -17,6 +17,7 @@ Studio X — local operator tools
   ./studio prepare ID SKILL [--arguments TEXT]
   ./studio start ID [SKILL] [--arguments TEXT]
                                    Launch interactive Claude; enter displayed prompt
+  ./studio launch ID HANDOFF_ID    Launch the exact prepared UI session once
   ./studio resume ID               Continue Claude in that game's directory
   ./studio test                    Run control-plane regression tests
   ./studio catalogue               List original agents and skills
@@ -31,7 +32,7 @@ command=${1:-help}
 if [ "$#" -gt 0 ]; then shift; fi
 case "$command" in
     help|-h|--help) usage; exit 0 ;;
-    setup|ui|list|create|provision|prepare|start|resume|test|catalogue) ;;
+    setup|ui|list|create|provision|prepare|start|launch|resume|test|catalogue) ;;
     *) usage >&2; exit 2 ;;
 esac
 if ! command -v uv >/dev/null 2>&1; then
@@ -43,7 +44,7 @@ case "$command" in
     ui) exec uv run --locked python -m studio_x.command_center --root "$STUDIO_ROOT" "$@" ;;
     list|create) exec uv run --locked python -m studio_x.workspaces --root "$STUDIO_ROOT" "$command" "$@" ;;
     provision|prepare) exec uv run --locked python -m studio_x.claude_handoff --root "$STUDIO_ROOT" "$command" "$@" ;;
-    start|resume) exec uv run --locked python -m studio_x.session --root "$STUDIO_ROOT" "$command" "$@" ;;
+    start|launch|resume) exec uv run --locked python -m studio_x.session --root "$STUDIO_ROOT" "$command" "$@" ;;
     test) exec uv run --locked python -m unittest discover -s tests_studio_x -v "$@" ;;
     catalogue) exec uv run --locked python -m studio_x.catalog --root . "$@" ;;
 esac
