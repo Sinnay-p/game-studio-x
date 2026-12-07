@@ -17,3 +17,7 @@ Open http://127.0.0.1:8765 in a browser. Use Create a game, Provision original s
 The pilot is bound to loopback only, uses POST plus a per-process CSRF token for mutations, checks Host and Origin, escapes dynamic HTML and has no external assets or dependencies beyond the existing Python requirements. It is intended for a trusted local owner; it is not an authenticated multi-user server. Do not expose it through a proxy, tunnel or LAN. No automatic execution or credential entry is provided. Game data and prompts remain in the private workspace, not the public fork.
 
 The current tests exercise the real HTTP workflow and original framework provisioning. No browser-level visual or accessibility certification yet. Later work: live provider integration, execution monitoring/cancellation, approvals, builds, and full Command Center acceptance gates.
+
+## Browser form troubleshooting
+
+If a previous version shows `Cross-origin actions are not permitted` for a local form, update the checkout, stop the old server with Ctrl+C, restart `./studio ui`, and reload the page to obtain a fresh form token. Use a single loopback address throughout the session (`http://127.0.0.1:8765` or `http://localhost:8765`), without a proxy or tunnel. The same-origin referrer policy preserves native form Origin metadata while suppressing cross-origin referrers. Host, Origin, fetch-site and CSRF checks remain enforced.
