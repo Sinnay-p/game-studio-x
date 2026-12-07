@@ -84,3 +84,7 @@ See [RUNTIME-RECEIPTS.md](RUNTIME-RECEIPTS.md) for the plan, execute, inspect an
 ## 8. Run the original studio helper in an offline container
 
 See [CONTAINER-RUNTIME.md](CONTAINER-RUNTIME.md) for Docker setup and the verified upstream project-state observation. It is not a Claude model run.
+
+## 9. Use the local Command Center
+
+See [COMMAND-CENTER.md](COMMAND-CENTER.md) for the browser-based operator pilot. Start it with `python -m studio_x.command_center --root "$STUDIO_ROOT"` and open http://127.0.0.1:8765. The UI prepares Claude sessions; it does not launch them.
