@@ -46,7 +46,8 @@ class UpstreamTest(unittest.TestCase):
         entries = discover(alpha)["entries"]
         self.assertEqual(sum(e["kind"] == "agent" for e in entries), 49)
         self.assertEqual(sum(e["kind"] == "skill" for e in entries), 78)
-        self.assertTrue((alpha / ".claude/hooks/log-agent.sh").stat().st_mode & 0o100)
+        self.assertFalse((alpha / ".claude/hooks/log-agent.sh").stat().st_mode & 0o100)
+        self.assertTrue((alpha / ".claude/scripts/one-shot-check.sh").stat().st_mode & 0o100)
         self.assertFalse((alpha / "studio_x").exists())
         self.assertFalse((alpha / ".github").exists())
         self.assertFalse((alpha / ".git").exists())
