@@ -189,6 +189,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _fields(raw: str) -> dict[str, str]:
+        # Python 3.10 strict parsing rejects an empty query string.
+        if not raw:
+            return {}
         parsed = parse_qs(raw, keep_blank_values=True, max_num_fields=12, strict_parsing=True)
         if any(len(values) != 1 for values in parsed.values()):
             raise ValueError("Duplicate form or query field")
