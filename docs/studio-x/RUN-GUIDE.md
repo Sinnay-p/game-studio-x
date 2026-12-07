@@ -80,3 +80,7 @@ See [PROCESS-RUNTIME.md](PROCESS-RUNTIME.md) for a trusted diagnostic command an
 ## 7. Run a recorded local diagnostic
 
 See [RUNTIME-RECEIPTS.md](RUNTIME-RECEIPTS.md) for the plan, execute, inspect and cancel CLI workflow. It runs a fixed local process and persists observed results, not a real agent session.
+
+## 8. Run the original studio helper in an offline container
+
+See [CONTAINER-RUNTIME.md](CONTAINER-RUNTIME.md) for Docker setup and the verified upstream project-state observation. It is not a Claude model run.
