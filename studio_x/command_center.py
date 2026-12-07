@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from studio_x.claude_handoff import ClaudeHandoff
 from studio_x.metadata import validate_catalogue
 from studio_x.session_history import SessionHistory
+from studio_x.terminal_launch import TerminalLaunch
 from studio_x.upstream import UpstreamProvisioner
 from studio_x.workspaces import ENGINES, WorkspaceStore, _project_id, _read
 
@@ -58,11 +59,12 @@ def _url(project_id: str, handoff_id: str | None = None) -> str:
 class CommandCenter:
     """Render the operator workflow using existing workspace and handoff APIs."""
 
-    def __init__(self, root: Path, checkout: Path):
+    def __init__(self, root: Path, checkout: Path, *, native_terminal: bool = False):
         self.store = WorkspaceStore(root)
         self.provisioner = UpstreamProvisioner(self.store, checkout)
         self.handoff = ClaudeHandoff(self.provisioner)
         self.history = SessionHistory(self.handoff)
+        self.terminal = TerminalLaunch(self.history, enabled=native_terminal)
         self.token = secrets.token_urlsafe(32)
 
     def hidden(self, project_id: str | None = None) -> str:
@@ -129,8 +131,17 @@ class CommandCenter:
             launch = "STUDIO_ROOT=" + shlex.quote(str(self.store.root)) + " " + shlex.join(
                 [launcher, "launch", pid, handoff_id])
             if state["state"] == "prepared":
+                dispatch = self.terminal.get(pid, handoff_id)
+                native = ""
+                if dispatch["state"] != "not_requested":
+                    message = ("Terminal open requested. Claude execution is not yet confirmed."
+                               if dispatch["state"] == "terminal_requested" else
+                               "Terminal dispatch unconfirmed. Check Terminal before using the manual command.")
+                    native = f'<p role="status" class="notice">{_e(message)}</p>'
+                elif self.terminal.available:
+                    native = f'<form method="post" action="/open-terminal">{self.hidden(pid)}<input type="hidden" name="handoff_id" value="{_e(handoff_id)}"><p>Open the prepared Claude session in macOS Terminal. Review its permission prompts there.</p><button type="submit">Open Claude in Terminal</button></form>'
                 session = f"""<section><h2 class="status">Session prepared</h2><p>No Claude process has been launched by Studio X. Run the tracked command in an interactive terminal, then enter the original skill prompt in Claude Code. The initial snapshot is rechecked at launch.</p>
-                <h3>Terminal command</h3><pre><code>{_e(launch)}</code></pre>
+                {native}<h3>Terminal command</h3><pre><code>{_e(launch)}</code></pre>
                 <h3>Claude prompt</h3><pre><code>{_e(plan["initial_prompt"])}</code></pre>
                 <small>Session ID: {_e(plan["session_id"])}</small>
                 <details><summary>Untracked manual command (advanced)</summary><pre><code>{_e(plan["command"])}</code></pre></details></section>"""
@@ -165,6 +176,10 @@ class CommandCenter:
         elif route == "/prepare":
             plan = self.handoff.prepare(pid, fields.get("skill"), fields.get("arguments", ""))
             return _url(pid, plan["id"])
+        elif route == "/open-terminal":
+            handoff_id = fields.get("handoff_id")
+            self.terminal.request(pid, handoff_id)
+            return _url(pid, handoff_id)
         else:
             raise ValueError("Unknown action")
         return _url(pid)
@@ -243,7 +258,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_allowed() or not self._origin_allowed():
             return self._error(403, "Cross-origin actions are not permitted.")
-        if self.path not in ("/create", "/provision", "/prepare"):
+        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal"):
             return self._error(404, "Action not found.")
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
             return self._error(415, "Expected a local form submission.")
@@ -261,9 +276,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(400, str(exc))
 
 
-def make_server(root: Path, checkout: Path, *, port: int = 8765) -> HTTPServer:
+def make_server(root: Path, checkout: Path, *, port: int = 8765,
+                native_terminal: bool = False) -> HTTPServer:
     """Bind exclusively to IPv4 loopback; never expose this trusted-owner pilot remotely."""
-    app = CommandCenter(root, checkout)
+    app = CommandCenter(root, checkout, native_terminal=native_terminal)
     server = HTTPServer(("127.0.0.1", port), _Handler)
     server.app = app
     return server
@@ -274,8 +290,11 @@ def main():
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--checkout", type=Path, default=Path.cwd())
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--native-terminal", action="store_true",
+                        help="Opt in to macOS Terminal session dispatch from local UI")
     args = parser.parse_args()
-    with make_server(args.root, args.checkout, port=args.port) as server:
+    with make_server(args.root, args.checkout, port=args.port,
+                     native_terminal=args.native_terminal) as server:
         print(f"Studio X: http://127.0.0.1:{server.server_address[1]}", flush=True)
         try:
             server.serve_forever()
