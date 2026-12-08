@@ -78,7 +78,7 @@ class BrowserFormTest(unittest.TestCase):
                             with log.open("a") as out:
                                 out.write(f"20261208_010205 | {plan['session_id']} | Agent completed: qa-lead\n")
                             page.wait_for_timeout(3500)
-                            self.assertEqual(page.get_by_text("Completed", exact=True).count(), 0)
+                            self.assertEqual(page.locator("#activity-events li").filter(has_text="Completed").count(), 0)
                             page.get_by_role("button", name="Resume activity updates").click()
                             page.locator("#activity-events li").filter(has_text="Completed").wait_for()
                             self.assertEqual(page.get_by_label("Skill arguments (optional)").input_value(), "unsaved concept")

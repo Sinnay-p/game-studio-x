@@ -45,11 +45,12 @@ ACTIVITY_SCRIPT = r""""use strict";
     async function poll() {
         if (paused || document.hidden) return;
         const current = ++generation;
-        controller = new AbortController();
-        const abortTimer = setTimeout(() => controller.abort(), 5000);
+        const request = new AbortController();
+        controller = request;
+        const abortTimer = setTimeout(() => request.abort(), 5000);
         try {
             const response = await fetch(panel.dataset.activityUrl, {
-                cache: "no-store", credentials: "same-origin", signal: controller.signal,
+                cache: "no-store", credentials: "same-origin", signal: request.signal,
                 headers: {"Accept": "application/json"}, redirect: "error"
             });
             if (!response.ok) throw new Error("Observation unavailable");
