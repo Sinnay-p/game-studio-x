@@ -43,6 +43,7 @@ Run from the control-plane checkout (or call the script by its absolute path).
 | `./studio start ID brainstorm --arguments "Your concept"` | Launch an initial interactive session and display the selected original skill prompt. Enter it in Claude. |
 | `./studio launch ID HANDOFF_ID` | Launch an exact prepared session once from an interactive terminal; initial exit is recorded. |
 | `./studio resume ID` | Continue the most recent Claude session for this game, including after edits. |
+| `./studio resume ID --handoff HANDOFF_ID` | Continue the exact registered session selected in the Command Center, including after edits. |
 | `./studio test` | Run regression tests; Docker integration tests require the test image configuration described below. |
 | `./studio catalogue` | Print the original agent and skill catalogue as JSON. |
 | `./studio help` | Show the launcher commands. |
@@ -100,7 +101,7 @@ cd "$STUDIO_ROOT/projects/below-zero/source"
 claude --permission-mode default --setting-sources project --no-chrome --strict-mcp-config --continue
 ```
 
-Or resume the known session ID with `--resume SESSION_ID` instead of `--continue`. Never use a session from another game. Review the current project configuration and changes before proceeding. If a skill requires Git, initialize a separate **private** Git repository in this game directory after the initial handoff; do not add a public remote or publish game data. Original workflow artifacts and session history live in the game and Claude Code respectively; Studio X does not yet ingest actual session transcripts or receipts automatically.
+For a registered session, select it in Session history and use the exact `./studio resume ID --handoff HANDOFF_ID` command. It resolves the stored Claude session UUID and invokes `--resume SESSION_ID` instead of `--continue`. Only resume an existing session after checking its previous process has stopped. Never use a session from another game. Review the current project configuration and changes before proceeding. If a skill requires Git, initialize a separate **private** Git repository in this game directory after the initial handoff; do not add a public remote or publish game data. Original workflow artifacts and session history live in the game and Claude Code respectively; Studio X does not yet ingest actual session transcripts or receipts automatically.
 
 ## 4. Manage more games
 

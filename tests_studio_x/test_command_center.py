@@ -82,6 +82,19 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(self.store.get_project("alpha")["title"], "Alpha")
         self.assertEqual(self.store.list_runs("alpha"), [])
 
+    def test_selected_resume_command_names_exact_handoff_after_edits(self):
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.server.app.provisioner.provision("alpha")
+        first = self.server.app.handoff.prepare("alpha", "start")
+        other = self.server.app.handoff.prepare("alpha", "brainstorm")
+        (Path(first["cwd"]) / "game.txt").write_text("private game")
+        status, _, page = self.request(path="/?project=alpha&handoff=" + first["id"])
+        self.assertEqual(status, 200)
+        self.assertIn("Resume selected session", page)
+        self.assertIn("resume alpha --handoff " + first["id"], page)
+        self.assertNotIn("resume alpha --handoff " + other["id"], page)
+        self.assertIn("previous Claude process has stopped", page)
+
     def test_selected_session_displays_only_its_original_audit_events(self):
         self.store.create_project("alpha", "Alpha", "godot")
         self.server.app.provisioner.provision("alpha")

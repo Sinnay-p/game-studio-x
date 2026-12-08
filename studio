@@ -19,6 +19,8 @@ Studio X — local operator tools
                                    Launch interactive Claude; enter displayed prompt
   ./studio launch ID HANDOFF_ID    Launch the exact prepared UI session once
   ./studio resume ID               Continue Claude in that game's directory
+  ./studio resume ID --handoff HANDOFF_ID
+                                   Continue the exact registered Claude session
   ./studio test                    Run control-plane regression tests
   ./studio catalogue               List original agents and skills
   ./studio help                    Show commands
