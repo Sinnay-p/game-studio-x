@@ -166,6 +166,32 @@ class CommandCenterTest(unittest.TestCase):
         path.symlink_to(config / "unrelated.jsonl")
         self.assertEqual(self.request(path=url)[0], 400)
 
+    def test_conversation_bounds_and_missing_log(self):
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.server.app.provisioner.provision("alpha")
+        plan = self.server.app.handoff.prepare("alpha", "start")
+        config = self.root.parent / "claude-config"
+        self.server.app.enable_conversations(config)
+        url = "/conversation?project=alpha&handoff=" + plan["id"]
+        self.assertIn("No matching conversation text found", self.request(path=url)[2])
+        directory = config / "projects" / re.sub(r"[^a-zA-Z0-9-]", "-", plan["cwd"])
+        directory.mkdir(parents=True)
+        path = directory / (plan["session_id"] + ".jsonl")
+        def row(text):
+            return json.dumps({"type": "user", "sessionId": plan["session_id"],
+                               "cwd": plan["cwd"], "message": {"role": "user", "content": text}}) + "\n"
+        path.write_text("x" * 280000 + "\n" + row("OLD_SENTINEL") +
+                        "".join(row(f"record-{i:02d}") for i in range(45)) +
+                        row("z" * 4000 + "CLIPPED_SENTINEL"))
+        status, _, page = self.request(path=url)
+        self.assertEqual(status, 200)
+        self.assertIn("Recent, bounded view only", page)
+        self.assertIn("record-44", page)
+        self.assertIn("z" * 4000, page)
+        self.assertNotIn("record-00", page)
+        self.assertNotIn("OLD_SENTINEL", page)
+        self.assertNotIn("CLIPPED_SENTINEL", page)
+
     def test_rejects_cross_origin_invalid_host_and_missing_token(self):
         token = self.token()
         fields = {"csrf": token, "project_id": "alpha", "title": "Alpha", "engine": "godot"}
