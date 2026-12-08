@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from studio_x.claude_handoff import ClaudeHandoff
 from studio_x.conversation import Conversation
+from studio_x.conversation_client import CONVERSATION_SCRIPT
 from studio_x.agent_activity import AgentActivity
 from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
@@ -221,13 +222,13 @@ class CommandCenter:
             rows.append(f'<section><h2>{role}</h2><p class="conversation-text">{_e(message["text"])}</p></section>')
         if not rows:
             rows.append('<p>No matching conversation text found. The session may not have started, or its transcript layout may be unsupported.</p>')
-        if observation["truncated"]:
-            rows.append('<p class="muted">Recent, bounded view only; some text or messages may be omitted.</p>')
+        hidden = "" if observation["truncated"] else " hidden"
+        endpoint = _e("/api/conversation?" + urlencode({"project": project_id, "handoff": handoff_id}))
         return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Claude conversation · Studio X</title><style>{CSS}
-        .conversation-text{{white-space:pre-wrap;overflow-wrap:anywhere;max-width:80ch}}</style></head>
+        .conversation-text{{white-space:pre-wrap;overflow-wrap:anywhere;max-width:80ch}}</style><script src="/assets/conversation.js" defer></script></head>
         <body><header><a href="{back}">Back to session</a><span class="local">Local · read-only</span></header>
         <main><h1>Claude conversation</h1><p class="muted">Recent text records, not a complete transcript. Tool payloads, reasoning blocks and other sessions are excluded. Text can still contain private information.</p>
-        <p><a href="{refresh}">Refresh conversation</a></p>{''.join(rows)}</main></body></html>"""
+        <div id="conversation-panel" data-conversation-url="{endpoint}"><div class="activity-controls"><button type="button" id="conversation-toggle" hidden>Pause conversation updates</button><a href="{refresh}">Refresh conversation</a></div><p class="muted" id="conversation-status">Manual observation</p><div id="conversation-messages">{''.join(rows)}</div><p class="muted" id="conversation-window"{hidden}>Recent, bounded view only; some text or messages may be omitted.</p></div></main></body></html>"""
 
     def mutate(self, route: str, fields: dict[str, str]) -> str:
         pid = _project_id(fields.get("project_id"))
@@ -311,8 +312,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(404, "Page not found.")
             if url.path == "/assets/activity.js" and not url.query:
                 return self._send(200, ACTIVITY_SCRIPT, content_type="application/javascript; charset=utf-8")
-            if url.path == "/conversation":
-                return self._get_conversation(url.query)
+            if url.path == "/assets/conversation.js" and not url.query and self.app.conversation is not None:
+                return self._send(200, CONVERSATION_SCRIPT, content_type="application/javascript; charset=utf-8")
+            if url.path in ("/conversation", "/api/conversation"):
+                return self._get_conversation(url.query, as_json=url.path == "/api/conversation")
             if url.path == "/api/activity":
                 return self._get_activity(url.query)
             if url.path != "/":
@@ -326,7 +329,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             self._error(400, str(exc))
 
-    def _get_conversation(self, raw_query: str):
+    def _get_conversation(self, raw_query: str, *, as_json: bool = False):
         if not self._origin_allowed():
             return self._error(403, "Cross-origin actions are not permitted.")
         if self.app.conversation is None:
@@ -335,7 +338,11 @@ class _Handler(BaseHTTPRequestHandler):
         if set(query) != {"project", "handoff"}:
             return self._error(400, "Select a project and session.")
         try:
-            page = self.app.render_conversation(_project_id(query["project"]), query["handoff"])
+            project_id = _project_id(query["project"])
+            if as_json:
+                observation = self.app.conversation.read(project_id, query["handoff"])
+                return self._send(200, json.dumps(observation), content_type="application/json; charset=utf-8")
+            page = self.app.render_conversation(project_id, query["handoff"])
         except (OSError, ValueError):
             return self._error(400, "Conversation unavailable or unsafe to read.")
         self._send(200, page)
