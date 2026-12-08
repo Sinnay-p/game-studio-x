@@ -125,6 +125,73 @@ class CommandCenterTest(unittest.TestCase):
         self.assertNotIn("'unsafe-eval'", headers["Content-Security-Policy"])
         self.assertNotIn(self.server.app.token, script)
 
+    def test_opt_in_conversation_view_is_scoped_and_text_only(self):
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.store.create_project("beta", "Beta", "godot")
+        self.server.app.provisioner.provision("alpha")
+        plan = self.server.app.handoff.prepare("alpha", "start")
+        config = self.root.parent / "claude-config"
+        directory = config / "projects" / re.sub(r"[^a-zA-Z0-9-]", "-", plan["cwd"])
+        directory.mkdir(parents=True)
+        path = directory / (plan["session_id"] + ".jsonl")
+        common = {"sessionId": plan["session_id"], "cwd": plan["cwd"]}
+        def row(role, content, **fields):
+            return json.dumps({**common, "type": role,
+                               "message": {"role": role, "content": content}, **fields})
+        path.write_text("\n".join([
+            row("user", "Build a city"),
+            row("assistant", [{"type": "thinking", "thinking": "PRIVATE_REASONING"},
+                              {"type": "text", "text": "A <script>safe</script> plan"},
+                              {"type": "tool_use", "input": {"key": "PRIVATE_TOOL"}}]),
+            row("user", [{"type": "tool_result", "content": "PRIVATE_RESULT"}]),
+            row("user", "PRIVATE_META", isMeta=True),
+            row("assistant", "PRIVATE_OTHER", sessionId="other"),
+            row("assistant", "PRIVATE_CWD", cwd="/other"),
+            row("assistant", "PRIVATE_SIDECHAIN", isSidechain=True),
+        ]) + "\n" + row("user", "PARTIAL_WRITE"))
+        url = "/conversation?project=alpha&handoff=" + plan["id"]
+        self.assertEqual(self.request(path=url)[0], 404)
+        self.server.app.enable_conversations(config)
+        status, headers, body = self.request(path=url)
+        self.assertEqual(status, 200)
+        self.assertIn("no-store", headers["Cache-Control"])
+        self.assertIn("Build a city", body)
+        self.assertIn("A &lt;script&gt;safe&lt;/script&gt; plan", body)
+        for text in ("PRIVATE_", "PARTIAL_WRITE", "<script>safe</script>"):
+            self.assertNotIn(text, body)
+        self.assertEqual(self.request(path=url.replace("project=alpha", "project=beta"))[0], 400)
+        self.assertEqual(self.request(path=url, headers={"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.request(path=url + "&path=/etc/passwd")[0], 400)
+        path.unlink()
+        path.symlink_to(config / "unrelated.jsonl")
+        self.assertEqual(self.request(path=url)[0], 400)
+
+    def test_conversation_bounds_and_missing_log(self):
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.server.app.provisioner.provision("alpha")
+        plan = self.server.app.handoff.prepare("alpha", "start")
+        config = self.root.parent / "claude-config"
+        self.server.app.enable_conversations(config)
+        url = "/conversation?project=alpha&handoff=" + plan["id"]
+        self.assertIn("No matching conversation text found", self.request(path=url)[2])
+        directory = config / "projects" / re.sub(r"[^a-zA-Z0-9-]", "-", plan["cwd"])
+        directory.mkdir(parents=True)
+        path = directory / (plan["session_id"] + ".jsonl")
+        def row(text):
+            return json.dumps({"type": "user", "sessionId": plan["session_id"],
+                               "cwd": plan["cwd"], "message": {"role": "user", "content": text}}) + "\n"
+        path.write_text("x" * 280000 + "\n" + row("OLD_SENTINEL") +
+                        "".join(row(f"record-{i:02d}") for i in range(45)) +
+                        row("z" * 4000 + "CLIPPED_SENTINEL"))
+        status, _, page = self.request(path=url)
+        self.assertEqual(status, 200)
+        self.assertIn("Recent, bounded view only", page)
+        self.assertIn("record-44", page)
+        self.assertIn("z" * 4000, page)
+        self.assertNotIn("record-00", page)
+        self.assertNotIn("OLD_SENTINEL", page)
+        self.assertNotIn("CLIPPED_SENTINEL", page)
+
     def test_rejects_cross_origin_invalid_host_and_missing_token(self):
         token = self.token()
         fields = {"csrf": token, "project_id": "alpha", "title": "Alpha", "engine": "godot"}
