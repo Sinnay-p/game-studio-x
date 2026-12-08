@@ -142,3 +142,7 @@ To view original agent activity, select a session in the Command Center's Sessio
 ## View a Claude conversation locally (optional)
 
 Start `./studio ui --native-terminal --conversation-viewer` on macOS, or `./studio ui --conversation-viewer` for manual terminal handoff. Select a prepared session in Session history, then choose **View conversation**. Recent text updates automatically while the page is visible. Use **Pause conversation updates** or **Refresh conversation** as needed. This is read-only and does not send prompts or grant permissions. See [COMMAND-CENTER.md](COMMAND-CENTER.md) for privacy, limits and compatibility.
+
+## Interactive session concurrency
+
+`./studio start`, `./studio launch`, and both forms of `./studio resume` acquire a non-blocking OS advisory lock for the selected game before preparing or launching Claude. A second cooperating Studio X launcher for that game is rejected; different games can run independently. The lock is held for the lifetime of the launcher while Claude is running and released when the launcher exits. The persistent `interactive.lock` file is not a running-state indicator and should not be removed. This protection applies to local POSIX filesystems (macOS/Linux) and cooperating launcher processes only. Direct/manual Claude commands bypass it; an abruptly killed launcher may leave a child process alive. Check Terminal before resuming after a crash. It does not provide sandboxing or verified live-process telemetry.
