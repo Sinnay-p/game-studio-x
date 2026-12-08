@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -12,6 +13,7 @@ import subprocess
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from studio_x.claude_handoff import ClaudeHandoff
+from studio_x.conversation import Conversation
 from studio_x.agent_activity import AgentActivity
 from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
@@ -69,8 +71,13 @@ class CommandCenter:
         self.handoff = ClaudeHandoff(self.provisioner)
         self.history = SessionHistory(self.handoff)
         self.activity = AgentActivity(self.handoff)
+        self.conversation = None
         self.terminal = TerminalLaunch(self.history, enabled=native_terminal)
         self.token = secrets.token_urlsafe(32)
+
+    def enable_conversations(self, config_dir: Path):
+        """Explicit local-operator opt-in; never set from a browser request."""
+        self.conversation = Conversation(self.handoff, config_dir)
 
     def hidden(self, project_id: str | None = None) -> str:
         value = f'<input type="hidden" name="csrf" value="{_e(self.token)}">'
@@ -130,10 +137,14 @@ class CommandCenter:
         options = "".join(f'<option value="{_e(skill)}"{" selected" if skill == "start" else ""}>/{_e(skill)}</option>' for skill in skills)
         session = ""
         activity = ""
+        conversation = ""
         if handoff_id:
             plan = self.handoff.read_record(pid, handoff_id)
             state = self.history.get(pid, handoff_id)
             activity = self._activity_panel(pid, handoff_id)
+            if self.conversation is not None:
+                url = _e('/conversation?' + urlencode({'project': pid, 'handoff': handoff_id}))
+                conversation = f'<section><h2>Claude conversation</h2><p>Read recent local text messages for this session. Private content may be visible.</p><a href="{url}">View conversation</a></section>'
             launcher = str(self.provisioner.checkout / "studio")
             launch = "STUDIO_ROOT=" + shlex.quote(str(self.store.root)) + " " + shlex.join(
                 [launcher, "launch", pid, handoff_id])
@@ -171,7 +182,7 @@ class CommandCenter:
         <form method="post" action="/prepare">{self.hidden(pid)}
         <div class="field"><label for="skill">Original skill</label><select id="skill" name="skill">{options}</select></div>
         <div class="field"><label for="arguments">Skill arguments (optional)</label><input id="arguments" name="arguments" maxlength="4000" placeholder="Persistent city survival simulation"></div>
-        <button type="submit">Prepare Claude session</button></form></section>{session}{activity}{history}
+        <button type="submit">Prepare Claude session</button></form></section>{session}{activity}{conversation}{history}
         <section><h2>Continue an existing game</h2><p>Resume the most recent session from this game directory only, or use its known session ID with <code>--resume</code>. Review effective Claude permissions before running.</p><pre><code>{_e(resume)}</code></pre><small>The Command Center shows initial launch records and recent upstream audit events for a selected session, not a live process monitor. It does not launch playable builds yet.</small></section>"""
 
     def _activity_panel(self, project_id: str, handoff_id: str) -> str:
@@ -198,6 +209,25 @@ class CommandCenter:
         return (head + '<p class="muted">Original studio hook observations, not proof of running agents or completed game tasks.</p>'
                 + '<ol class="steps" id="activity-events">' + "".join(rows) + '</ol>'
                 + f'<p class="muted" id="activity-window"{hidden}>Recent window only; older records may be omitted.</p></section>')
+
+    def render_conversation(self, project_id: str, handoff_id: str) -> str:
+        """Show escaped, bounded transcript text with no write or send action."""
+        observation = self.conversation.read(project_id, handoff_id)
+        back = _e(_url(project_id, handoff_id))
+        refresh = _e("/conversation?" + urlencode({"project": project_id, "handoff": handoff_id}))
+        rows = []
+        for message in observation["messages"]:
+            role = "You" if message["role"] == "user" else "Claude"
+            rows.append(f'<section><h2>{role}</h2><p class="conversation-text">{_e(message["text"])}</p></section>')
+        if not rows:
+            rows.append('<p>No matching conversation text found. The session may not have started, or its transcript layout may be unsupported.</p>')
+        if observation["truncated"]:
+            rows.append('<p class="muted">Recent, bounded view only; some text or messages may be omitted.</p>')
+        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Claude conversation · Studio X</title><style>{CSS}
+        .conversation-text{{white-space:pre-wrap;overflow-wrap:anywhere;max-width:80ch}}</style></head>
+        <body><header><a href="{back}">Back to session</a><span class="local">Local · read-only</span></header>
+        <main><h1>Claude conversation</h1><p class="muted">Recent text records, not a complete transcript. Tool payloads, reasoning blocks and other sessions are excluded. Text can still contain private information.</p>
+        <p><a href="{refresh}">Refresh conversation</a></p>{''.join(rows)}</main></body></html>"""
 
     def mutate(self, route: str, fields: dict[str, str]) -> str:
         pid = _project_id(fields.get("project_id"))
@@ -281,6 +311,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(404, "Page not found.")
             if url.path == "/assets/activity.js" and not url.query:
                 return self._send(200, ACTIVITY_SCRIPT, content_type="application/javascript; charset=utf-8")
+            if url.path == "/conversation":
+                return self._get_conversation(url.query)
             if url.path == "/api/activity":
                 return self._get_activity(url.query)
             if url.path != "/":
@@ -293,6 +325,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, self.app.render(query.get("project"), query.get("handoff")))
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             self._error(400, str(exc))
+
+    def _get_conversation(self, raw_query: str):
+        if not self._origin_allowed():
+            return self._error(403, "Cross-origin actions are not permitted.")
+        if self.app.conversation is None:
+            return self._error(404, "Conversation viewing is disabled.")
+        query = self._fields(raw_query)
+        if set(query) != {"project", "handoff"}:
+            return self._error(400, "Select a project and session.")
+        try:
+            page = self.app.render_conversation(_project_id(query["project"]), query["handoff"])
+        except (OSError, ValueError):
+            return self._error(400, "Conversation unavailable or unsafe to read.")
+        self._send(200, page)
 
     def _get_activity(self, raw_query: str):
         if not self._origin_allowed():
@@ -329,9 +375,11 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def make_server(root: Path, checkout: Path, *, port: int = 8765,
-                native_terminal: bool = False) -> HTTPServer:
+                native_terminal: bool = False, conversation_viewer: bool = False) -> HTTPServer:
     """Bind exclusively to IPv4 loopback; never expose this trusted-owner pilot remotely."""
     app = CommandCenter(root, checkout, native_terminal=native_terminal)
+    if conversation_viewer:
+        app.enable_conversations(Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
     server = HTTPServer(("127.0.0.1", port), _Handler)
     server.app = app
     return server
@@ -344,9 +392,12 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--native-terminal", action="store_true",
                         help="Opt in to macOS Terminal session dispatch from local UI")
+    parser.add_argument("--conversation-viewer", action="store_true",
+                        help="Opt in to reading recent local Claude transcript text")
     args = parser.parse_args()
     with make_server(args.root, args.checkout, port=args.port,
-                     native_terminal=args.native_terminal) as server:
+                     native_terminal=args.native_terminal,
+                     conversation_viewer=args.conversation_viewer) as server:
         print(f"Studio X: http://127.0.0.1:{server.server_address[1]}", flush=True)
         try:
             server.serve_forever()
