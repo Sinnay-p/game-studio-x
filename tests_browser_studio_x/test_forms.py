@@ -47,5 +47,47 @@ class BrowserFormTest(unittest.TestCase):
                     thread.join(timeout=5)
 
 
+    def test_activity_updates_without_reloading_or_discarding_form_input(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "private"
+            with make_server(root, Path(__file__).resolve().parents[1], port=0) as server:
+                app = server.app
+                app.store.create_project("alpha", "Alpha", "godot")
+                app.provisioner.provision("alpha")
+                plan = app.handoff.prepare("alpha", "start")
+                other = app.handoff.prepare("alpha", "brainstorm")
+                log = root / "projects/alpha/source/production/session-logs/agent-audit.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with sync_playwright() as pw:
+                        browser = pw.chromium.launch()
+                        try:
+                            page = browser.new_page()
+                            page.set_default_timeout(15000)
+                            page.goto(f"http://127.0.0.1:{server.server_port}/?project=alpha&handoff={plan['id']}")
+                            page.get_by_label("Skill arguments (optional)").fill("unsaved concept")
+                            page.get_by_text("No audit log recorded yet.", exact=True).wait_for()
+                            log.write_text(f"20261208_010203 | {plan['session_id']} | Agent invoked: qa-lead\n"
+                                           f"20261208_010204 | {other['session_id']} | Agent invoked: art-director\n")
+                            page.get_by_text("qa-lead", exact=True).wait_for()
+                            self.assertEqual(page.get_by_text("art-director", exact=True).count(), 0)
+                            self.assertEqual(page.get_by_label("Skill arguments (optional)").input_value(), "unsaved concept")
+                            page.get_by_role("button", name="Pause activity updates").click()
+                            with log.open("a") as out:
+                                out.write(f"20261208_010205 | {plan['session_id']} | Agent completed: qa-lead\n")
+                            page.wait_for_timeout(3500)
+                            self.assertEqual(page.locator("#activity-events li").filter(has_text="Completed").count(), 0)
+                            page.get_by_role("button", name="Resume activity updates").click()
+                            page.locator("#activity-events li").filter(has_text="Completed").wait_for()
+                            self.assertEqual(page.get_by_label("Skill arguments (optional)").input_value(), "unsaved concept")
+                        finally:
+                            browser.close()
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=5)
+
+
 if __name__ == "__main__":
     unittest.main()

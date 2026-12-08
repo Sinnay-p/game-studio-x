@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -12,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from studio_x.claude_handoff import ClaudeHandoff
 from studio_x.agent_activity import AgentActivity
+from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
@@ -37,6 +39,7 @@ nav small{font-size:.75rem}section{border-top:1px solid var(--line);padding:24px
 label{display:block;font-size:.875rem;font-weight:600;margin:0 0 6px}
 input,select,button{font:inherit}input,select{width:100%;min-height:44px;background:var(--bg);border:1px solid #596573;border-radius:7px;color:var(--text);padding:9px 10px}
 .field{margin-bottom:16px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}button{border:1px solid transparent;border-radius:7px;padding:10px 16px;min-height:44px;background:var(--accent);color:var(--ink);font-weight:700;cursor:pointer}
+[hidden]{display:none!important}.activity-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.activity-controls button{background:transparent;color:var(--text);border-color:var(--line)}.activity-controls button:hover{background:#293039}
 button:hover{background:#d2f3c3}button:active{background:#9cd783}button:disabled{opacity:.5;cursor:not-allowed}
 .meta{display:flex;gap:18px;flex-wrap:wrap;font-size:.875rem;color:var(--muted)}
 pre{background:#101419;border:1px solid var(--line);border-radius:8px;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.875rem;user-select:all;line-height:1.6}
@@ -97,7 +100,7 @@ class CommandCenter:
             '<h1>Your game studio</h1><p class="muted">Create a game workspace, provision the original Claude Code Game Studios framework, and start an operator-controlled development session.</p>'
             '<section><h2>Start a new game</h2><ol class="steps"><li>Create a private workspace using the form.</li><li>Provision the original studio files.</li><li>Prepare a Claude session and run its command in your terminal.</li></ol></section>')
         message = f'<div role="alert" class="notice error">{_e(error)}</div>' if error else ""
-        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio X · Command Center</title><style>{CSS}</style></head>
+        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio X · Command Center</title><style>{CSS}</style><script src="/assets/activity.js" defer></script></head>
         <body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · operator-controlled</span></header>
         <div class="layout"><aside><nav aria-label="Game projects"><h2>Games</h2><ul>{nav}</ul></nav>
         <h2>Create a game</h2>{self._create_form()}</aside><main>{message}{content}</main></div></body></html>"""
@@ -173,25 +176,28 @@ class CommandCenter:
 
     def _activity_panel(self, project_id: str, handoff_id: str) -> str:
         refresh = _e(_url(project_id, handoff_id))
-        head = f'<section><h2>Agent activity</h2><p><a href="{refresh}">Refresh activity</a></p>'
+        endpoint = _e("/api/activity?" + urlencode({"project": project_id, "handoff": handoff_id}))
+        head = (f'<section id="agent-activity" data-activity-url="{endpoint}"><h2>Agent activity</h2>'
+                f'<div class="activity-controls"><button type="button" id="activity-toggle" hidden>Pause activity updates</button>'
+                f'<a href="{refresh}">Refresh activity</a></div>'
+                '<p class="muted" id="activity-status">Manual observation</p>')
         try:
             observation = self.activity.read(project_id, handoff_id)
         except (OSError, ValueError):
-            return head + '<p role="status">Agent audit log unavailable or unsafe to read.</p></section>'
-        events = observation["events"]
-        if not events:
-            message = ("No audit log recorded yet." if observation["state"] == "not_recorded"
-                       else "No matching events in the recent audit window.")
-            body = f'<p class="muted">{message}</p>'
-        else:
-            rows = []
-            for event in reversed(events):
-                verb = "Invoked" if event["event"] == "invoked" else "Completed"
-                rows.append(f'<li><strong>{_e(event["agent"])}</strong> — {verb}<small>{_e(event["timestamp"])} · upstream local time</small></li>')
-            body = '<ol class="steps">' + "".join(rows) + '</ol>'
-        if observation["truncated"]:
-            body += '<p class="muted">Recent window only; older records may be omitted.</p>'
-        return head + '<p class="muted">Original studio hook observations, not proof of running agents or completed game tasks.</p>' + body + '</section>'
+            observation = {"state": "unavailable", "events": [], "truncated": False}
+        rows = []
+        for event in reversed(observation["events"]):
+            verb = "Invoked" if event["event"] == "invoked" else "Completed"
+            rows.append(f'<li><strong>{_e(event["agent"])}</strong> — {verb}<small>{_e(event["timestamp"])} · upstream local time</small></li>')
+        if not rows:
+            messages = {"not_recorded": "No audit log recorded yet.",
+                        "available": "No matching events in the recent audit window.",
+                        "unavailable": "Agent audit log unavailable or unsafe to read."}
+            rows.append(f'<li>{messages[observation["state"]]}</li>')
+        hidden = "" if observation["truncated"] else " hidden"
+        return (head + '<p class="muted">Original studio hook observations, not proof of running agents or completed game tasks.</p>'
+                + '<ol class="steps" id="activity-events">' + "".join(rows) + '</ol>'
+                + f'<p class="muted" id="activity-window"{hidden}>Recent window only; older records may be omitted.</p></section>')
 
     def mutate(self, route: str, fields: dict[str, str]) -> str:
         pid = _project_id(fields.get("project_id"))
@@ -224,10 +230,11 @@ class _Handler(BaseHTTPRequestHandler):
     def app(self) -> CommandCenter:
         return self.server.app
 
-    def _send(self, status: int, body: str = "", location: str | None = None):
+    def _send(self, status: int, body: str = "", location: str | None = None,
+              content_type: str = "text/html; charset=utf-8"):
         data = body.encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -235,7 +242,7 @@ class _Handler(BaseHTTPRequestHandler):
         # no-referrer makes native POST navigation send Origin: null in Chromium.
         # Preserve same-origin navigation metadata without leaking cross-site URLs.
         self.send_header("Referrer-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         if location is not None:
             self.send_header("Location", location)
         self.end_headers()
@@ -270,7 +277,13 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, "Use the local Command Center address.")
         try:
             url = urlsplit(self.path)
-            if url.path != "/" or url.netloc or url.scheme:
+            if url.netloc or url.scheme:
+                return self._error(404, "Page not found.")
+            if url.path == "/assets/activity.js" and not url.query:
+                return self._send(200, ACTIVITY_SCRIPT, content_type="application/javascript; charset=utf-8")
+            if url.path == "/api/activity":
+                return self._get_activity(url.query)
+            if url.path != "/":
                 return self._error(404, "Page not found.")
             query = self._fields(url.query)
             if set(query) - {"project", "handoff"} or ("handoff" in query and not query.get("project")):
@@ -280,6 +293,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, self.app.render(query.get("project"), query.get("handoff")))
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             self._error(400, str(exc))
+
+    def _get_activity(self, raw_query: str):
+        if not self._origin_allowed():
+            return self._error(403, "Cross-origin actions are not permitted.")
+        query = self._fields(raw_query)
+        if set(query) != {"project", "handoff"}:
+            return self._error(400, "Select a project and session.")
+        try:
+            observation = self.app.activity.read(_project_id(query["project"]), query["handoff"])
+        except (OSError, ValueError):
+            return self._send(400, '{"error":"Activity unavailable"}',
+                              content_type="application/json; charset=utf-8")
+        self._send(200, json.dumps(observation), content_type="application/json; charset=utf-8")
 
     def do_POST(self):
         if not self._host_allowed() or not self._origin_allowed():
