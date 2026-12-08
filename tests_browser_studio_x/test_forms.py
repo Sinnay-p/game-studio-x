@@ -89,5 +89,55 @@ class BrowserFormTest(unittest.TestCase):
                     thread.join(timeout=5)
 
 
+    def test_conversation_updates_only_selected_session_and_can_pause(self):
+        import json
+        import re
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "private"
+            with make_server(root, Path(__file__).resolve().parents[1], port=0) as server:
+                app = server.app
+                app.store.create_project("alpha", "Alpha", "godot")
+                app.provisioner.provision("alpha")
+                plan = app.handoff.prepare("alpha", "start")
+                config = Path(temp) / "claude-config"
+                app.enable_conversations(config)
+                directory = config / "projects" / re.sub(r"[^a-zA-Z0-9-]", "-", plan["cwd"])
+                directory.mkdir(parents=True)
+                log = directory / (plan["session_id"] + ".jsonl")
+                def append(text, session=None):
+                    with log.open("a") as out:
+                        out.write(json.dumps({"type": "assistant", "sessionId": session or plan["session_id"],
+                                             "cwd": plan["cwd"], "message": {"role": "assistant",
+                                             "content": [{"type": "text", "text": text}]}}) + "\n")
+                append("Initial reply")
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with sync_playwright() as pw:
+                        browser = pw.chromium.launch()
+                        try:
+                            page = browser.new_page()
+                            page.set_default_timeout(15000)
+                            page.goto(f"http://127.0.0.1:{server.server_port}/?project=alpha&handoff={plan['id']}")
+                            page.get_by_role("link", name="View conversation").click()
+                            page.get_by_text("Initial reply", exact=True).wait_for()
+                            append("Another <script>alert(1)</script> reply")
+                            append("FOREIGN_SESSION", session="other")
+                            page.get_by_text("Another <script>alert(1)</script> reply", exact=True).wait_for()
+                            self.assertEqual(page.get_by_text("FOREIGN_SESSION", exact=True).count(), 0)
+                            self.assertEqual(page.locator("#conversation-messages script").count(), 0)
+                            page.get_by_role("button", name="Pause conversation updates").click()
+                            append("Paused reply")
+                            page.wait_for_timeout(3500)
+                            self.assertEqual(page.get_by_text("Paused reply", exact=True).count(), 0)
+                            page.get_by_role("button", name="Resume conversation updates").click()
+                            page.get_by_text("Paused reply", exact=True).wait_for()
+                        finally:
+                            browser.close()
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=5)
+
+
 if __name__ == "__main__":
     unittest.main()
