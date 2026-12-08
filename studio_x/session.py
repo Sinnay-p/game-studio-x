@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import os
+import stat
 from pathlib import Path
 import shutil
 import subprocess
@@ -35,6 +38,29 @@ def resume_selected_command(handoff: ClaudeHandoff, project_id: str,
     return cwd, [*argv[:-1], "--resume", plan["session_id"]]
 
 
+@contextmanager
+def interactive_session_lock(store: WorkspaceStore, project_id: str):
+    """Exclude cooperating interactive launchers in the same private game."""
+    if os.name != "posix":
+        raise ValueError("Interactive session locking requires a POSIX host")
+    import fcntl
+
+    store.get_project(project_id)
+    path = store._project(project_id) / "interactive.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Expected a regular, non-linked interactive lock file")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("This game already has an interactive session held by Studio X") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -57,23 +83,24 @@ def main() -> int:
         parser.exit(2, "Claude Code is required. Install and authenticate it first.\n")
     try:
         store = WorkspaceStore(args.root)
-        if args.command in ("start", "launch"):
-            handoff = ClaudeHandoff(UpstreamProvisioner(store, args.checkout))
-            plan = (handoff.prepare(args.project_id, args.skill, args.arguments)
-                    if args.command == "start" else handoff.get(args.project_id, args.handoff_id))
-            print("Enter this original skill prompt after Claude opens:\n" +
-                  plan["initial_prompt"], flush=True)
-            print(f"Starting interactive Claude in {plan['cwd']}. Review its permission prompts.",
-                  flush=True)
-            result = SessionHistory(handoff).launch(args.project_id, plan["id"])
-            return result["exit_code"]
-        if args.handoff is not None:
-            handoff = ClaudeHandoff(UpstreamProvisioner(store, args.checkout))
-            cwd, argv = resume_selected_command(handoff, args.project_id, args.handoff)
-        else:
-            cwd, argv = resume_command(store, args.project_id)
-        print(f"Starting interactive Claude in {cwd}. Review its permission prompts.", flush=True)
-        return subprocess.call(argv, cwd=cwd)
+        with interactive_session_lock(store, args.project_id):
+            if args.command in ("start", "launch"):
+                handoff = ClaudeHandoff(UpstreamProvisioner(store, args.checkout))
+                plan = (handoff.prepare(args.project_id, args.skill, args.arguments)
+                        if args.command == "start" else handoff.get(args.project_id, args.handoff_id))
+                print("Enter this original skill prompt after Claude opens:\n" +
+                      plan["initial_prompt"], flush=True)
+                print(f"Starting interactive Claude in {plan['cwd']}. Review its permission prompts.",
+                      flush=True)
+                result = SessionHistory(handoff).launch(args.project_id, plan["id"])
+                return result["exit_code"]
+            if args.handoff is not None:
+                handoff = ClaudeHandoff(UpstreamProvisioner(store, args.checkout))
+                cwd, argv = resume_selected_command(handoff, args.project_id, args.handoff)
+            else:
+                cwd, argv = resume_command(store, args.project_id)
+            print(f"Starting interactive Claude in {cwd}. Review its permission prompts.", flush=True)
+            return subprocess.call(argv, cwd=cwd)
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
