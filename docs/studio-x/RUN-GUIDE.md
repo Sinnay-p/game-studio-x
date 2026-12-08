@@ -136,4 +136,4 @@ See [CONTAINER-RUNTIME.md](CONTAINER-RUNTIME.md) for Docker setup and the verifi
 
 See [COMMAND-CENTER.md](COMMAND-CENTER.md) for the browser-based operator pilot. Start it with `./studio ui` (or `python -m studio_x.command_center --root "$STUDIO_ROOT"` in a manually activated environment) and open http://127.0.0.1:8765. The UI prepares Claude sessions; it does not launch them.
 
-To view original agent activity, select a session in the Command Center's Session history and click **Refresh activity**. See [Command Center](COMMAND-CENTER.md) for scope and log limitations.
+To view original agent activity, select a session in the Command Center's Session history. Activity updates automatically; use **Pause activity updates** or the manual refresh link when needed. See [Command Center](COMMAND-CENTER.md) for scope and log limitations.

@@ -1,4 +1,5 @@
 import http.client
+import json
 import re
 import tempfile
 import threading
@@ -99,6 +100,30 @@ class CommandCenterTest(unittest.TestCase):
         self.assertIn("qa-lead</strong> — Invoked", page)
         self.assertNotIn("art-director</strong>", page)
         self.assertIn("not proof of running agents", page)
+
+    def test_activity_endpoint_is_read_only_scoped_and_same_origin(self):
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.store.create_project("beta", "Beta", "godot")
+        self.server.app.provisioner.provision("alpha")
+        plan = self.server.app.handoff.prepare("alpha", "start")
+        path = "/api/activity?project=alpha&handoff=" + plan["id"]
+        status, headers, body = self.request(path=path)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(json.loads(body), {"state": "not_recorded", "events": [], "truncated": False})
+        self.assertEqual(self.request(path=path, headers={"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.request(path=path, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.request(path=path.replace("project=alpha", "project=beta"))[0], 400)
+        self.assertEqual(self.request(path=path + "&project=beta")[0], 400)
+        self.assertEqual(self.request(path=path, headers={"Host": "evil.example"})[0], 403)
+        self.assertEqual(self.request("POST", path, {})[0], 404)
+        status, headers, script = self.request(path="/assets/activity.js")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "application/javascript; charset=utf-8")
+        self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
+        self.assertNotIn("'unsafe-eval'", headers["Content-Security-Policy"])
+        self.assertNotIn(self.server.app.token, script)
 
     def test_rejects_cross_origin_invalid_host_and_missing_token(self):
         token = self.token()
