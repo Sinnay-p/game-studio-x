@@ -9,6 +9,7 @@ import shutil
 import struct
 import tempfile
 import wave
+import zlib
 
 from studio_x.autonomous import _digest, _regular
 from studio_x.execution import ExecutionPolicy
@@ -33,13 +34,30 @@ def _media(path):
     if not 0 < size <= MAX_FILE:
         raise ValueError("Generated asset exceeds byte limit")
     if path.suffix == ".png":
-        with path.open("rb") as stream:
-            header = stream.read(33)
+        data = path.read_bytes()
+        header = data[:33]
         if len(header) != 33 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
             raise ValueError("Invalid PNG header")
         width, height = struct.unpack(">II", header[16:24])
         if not (1 <= width <= 2048 and 1 <= height <= 2048):
             raise ValueError("PNG dimensions exceed limit")
+        offset, has_data, ended = 8, False, False
+        while offset + 12 <= len(data):
+            length = struct.unpack_from(">I", data, offset)[0]
+            end = offset + 12 + length
+            if end > len(data):
+                raise ValueError("Truncated PNG chunk")
+            kind = data[offset + 4:offset + 8]
+            if zlib.crc32(data[offset + 4:end - 4]) != struct.unpack_from(">I", data, end - 4)[0]:
+                raise ValueError("Invalid PNG checksum")
+            if kind == b"IDAT" and length:
+                has_data = True
+            if kind == b"IEND":
+                ended = length == 0 and end == len(data)
+                break
+            offset = end
+        if not (has_data and ended):
+            raise ValueError("Incomplete PNG")
     else:
         try:
             with wave.open(str(path), "rb") as audio:
