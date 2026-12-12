@@ -43,23 +43,38 @@ class SpecialistFactoryTests(unittest.TestCase):
             root = Path(tmp)
             game = root / "vertical" / "game"
             game.mkdir(parents=True)
-            source = game / "main.gd"
-            source.write_text("extends Node2D")
             import hashlib
             from studio_x.workspaces import _publish
-            _publish(game.parent / "manifest.json", {"files": [
-                {"path": "main.gd", "bytes": source.stat().st_size, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}]})
+            files = []
+            for name, content in {"project.godot": '[application]\nrun/main_scene="res://main.tscn"\n',
+                                  "main.tscn": "[gd_scene format=3]",
+                                  "main.gd": "extends Node2D"}.items():
+                source = game / name
+                source.write_text(content)
+                files.append({"path": name, "bytes": source.stat().st_size,
+                              "sha256": hashlib.sha256(source.read_bytes()).hexdigest()})
+            manifest = game.parent / "manifest.json"
+            _publish(manifest, {"files": files})
             design = root / "design"
             design.mkdir()
             (design / "game-brief.md").write_text("Survive waves")
             out = root / "qa"
             out.mkdir()
-            _publish(out / "qa.json", {"kind": "offline_startup_smoke", "status": "succeeded", "gameplay_verified": False})
+            _publish(out / "qa.json", {"kind": "offline_startup_smoke", "status": "succeeded",
+                      "gameplay_verified": False, "container_removed": True,
+                      "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()})
             planner = Mock()
             planner.complete.return_value = ("Missing gameplay evidence.\n", {"status": "failed"})
             reviewer = SpecialistReview(planner)
             request = {"prior_outputs": {"design": str(design), "vertical_slice": str(game.parent)}}
-            # The review requires a valid manifest with both entrypoint files.
+            result = reviewer(request, out, repaired=False)
+            self.assertEqual(result["status"], "succeeded")
+            self.assertIn("specialist-review.md", result["artifacts"])
+            self.assertIn("Survive waves", planner.complete.call_args.args[1])
+            receipt = json.loads((out / "specialist-review.json").read_text())
+            self.assertFalse(receipt["gameplay_verified"])
+            self.assertFalse(receipt["publication_authorized"])
+            self.assertEqual(receipt["manifest_sha256"], hashlib.sha256(manifest.read_bytes()).hexdigest())
+            (out / "qa.json").write_text(json.dumps({"status": "succeeded"}))
             with self.assertRaises(ValueError):
                 reviewer(request, out, repaired=False)
-            self.assertFalse((out / "specialist-review.md").exists())
