@@ -145,7 +145,7 @@ class GodotBuilder:
                 _check_collisions([*files, *assets])
                 if len(files) + len(assets) > MAX_FILES - 2 or (
                         sum(len(v.encode("utf-8")) for v in files.values()) +
-                        sum(p.stat().st_size for p in assets.values())) > MAX_BYTES - 200000:
+                        sum(p.stat().st_size for p in assets.values())) > MAX_BYTES - 2000000:
                     raise ValueError("Combined game bundle exceeds artifact budget")
             except ValueError:
                 receipt["reason"] = "invalid_game_bundle"
@@ -222,6 +222,14 @@ class GodotQA:
             raise ValueError("Trusted local Docker CLI and Unix socket required")
         return run_trusted_process([str(Path(binary).resolve()), "--host", "unix://" + str(self.socket),
                                     *args], cwd, policy or ExecutionPolicy(30, 131072))
+
+    def preflight(self):
+        if os.name != "posix" or os.getuid() == 0:
+            raise ValueError("Build requires a non-root POSIX operator")
+        with tempfile.TemporaryDirectory(prefix="studio-x-preflight-") as directory:
+            result = self._docker(["image", "inspect", "--format", "{{.Id}}", self.image_id], Path(directory))
+        if result.status != "succeeded" or result.stdout.decode("ascii").strip() != self.image_id:
+            raise ValueError("Trusted local Godot image not found")
 
     def _inspect(self, result, mount, uid):
         if result.status != "succeeded":
@@ -313,3 +321,22 @@ def package_candidate(request, output):
              "archive_sha256": _digest(archive), "startup_smoke_passed": True,
              "gameplay_verified": False, "commercial_rights_verified": False, "publication_authorized": False})
     return {"status": "succeeded", "artifacts": ["game-candidate.zip", "candidate.json"]}
+
+
+class FactoryBuild:
+    """Dispatch only the fixed factory stages; no model-selected tool invocation."""
+    def __init__(self, planner, qa):
+        self.planner = planner
+        self.builder = GodotBuilder(planner)
+        self.qa = qa
+
+    def __call__(self, stage, request, output):
+        if stage in ("design", "asset_plan"):
+            return self.planner(stage, request, output)
+        if stage == "vertical_slice":
+            return self.builder(stage, request, output)
+        if stage == "qa":
+            return self.qa(stage, request, output)
+        if stage == "package":
+            return package_candidate(request, output)
+        raise ValueError("Unsupported build stage")
