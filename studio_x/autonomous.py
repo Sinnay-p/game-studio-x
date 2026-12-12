@@ -246,6 +246,8 @@ def main():
         media = command.add_mutually_exclusive_group()
         media.add_argument("--asset-provider", type=Path, help="Explicit trusted local PNG/WAV generation executable")
         media.add_argument("--pixel-assets", action="store_true", help="Generate small AI-guided sprites and sound effects")
+        media.add_argument("--comfy-workflow", type=Path, help="Trusted local ComfyUI API workflow JSON")
+        command.add_argument("--comfy-port", type=int, default=8188)
         command.add_argument("--asset-timeout", type=int, default=300)
         command.add_argument("--reference-images", action="store_true",
                              help="Explicitly share verified PNG copies with the trusted asset provider")
@@ -280,19 +282,23 @@ def main():
                 qa = GodotQA(args.godot_image, args.docker_socket, args.qa_timeout)
                 qa.preflight()
                 from studio_x.asset_factory import AssetProvider
-                if args.reference_images and not args.asset_provider:
-                    raise ValueError("--reference-images requires --asset-provider")
+                if args.reference_images and not (args.asset_provider or args.comfy_workflow):
+                    raise ValueError("--reference-images requires a local asset provider or ComfyUI workflow")
                 media_provider = (AssetProvider(args.asset_provider, args.asset_timeout,
                                                 reference_images=args.reference_images)
                                   if args.asset_provider else None)
                 if args.pixel_assets:
                     from studio_x.pixel_assets import PixelAssets
                     media_provider = PixelAssets(planner)
+                if args.comfy_workflow:
+                    from studio_x.comfy_assets import ComfyAssets
+                    media_provider = ComfyAssets(args.comfy_workflow, port=args.comfy_port,
+                                                 timeout=args.asset_timeout, reference_images=args.reference_images)
                 adapter = FactoryBuild(planner, qa, media_provider)
             run_id = args.run_id if args.command in ("design", "continue-build") else factory.plan(
                 args.project_id, args.idea if args.idea is not None else
                 args.idea_file.read_text(encoding="utf-8"), args.assets)["id"]
-            if full_build and (args.asset_provider or args.pixel_assets):
+            if full_build and (args.asset_provider or args.pixel_assets or args.comfy_workflow):
                 state = factory.status(args.project_id, run_id)
                 if "asset_plan" in state["completed"]:
                     phase = factory._folder(args.project_id, run_id) / "asset_plan"
