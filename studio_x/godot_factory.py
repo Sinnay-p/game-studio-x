@@ -197,7 +197,8 @@ def game_manifest(request):
 # Only this constant command can run. All generated game files remain untrusted.
 SMOKE = ("set -eu; mkdir /tmp/game; cp -R /input/. /tmp/game/; "
          "/usr/local/bin/godot --headless --path /tmp/game --editor --import; "
-         "/usr/local/bin/godot --headless --path /tmp/game --quit-after 120")
+         "/usr/local/bin/godot --headless --path /tmp/game --quit-after 120; "
+         "printf '\\nSTUDIO_X_SMOKE_COMPLETE\\n'")
 TMPFS = "/tmp:rw,nosuid,nodev,noexec,size=512m"
 
 
@@ -214,6 +215,8 @@ class GodotQA:
     def clean_result(result):
         logs = result.stdout + b"\n" + result.stderr
         return (result.status == "succeeded" and result.exit_code == 0
+                and b"STUDIO_X_SMOKE_COMPLETE" in result.stdout.splitlines()
+                and b"Godot Engine" in logs
                 and re.search(rb"(?im)^\s*(?:SCRIPT ERROR|ERROR|Parse Error|Failed to load)\s*:", logs) is None)
 
     def _docker(self, args, cwd, policy=None):
@@ -248,6 +251,7 @@ class GodotQA:
                 or host.get("PidsLimit") != 128 or host.get("Memory") != 1073741824
                 or host.get("MemorySwap") != 1073741824 or host.get("NanoCpus") != 2000000000
                 or host.get("Devices") or host.get("DeviceRequests") or host.get("PidMode") == "host"
+                or (host.get("LogConfig") or {}).get("Type") != "none"
                 or host.get("IpcMode") == "host" or config.get("User") != uid
                 or config.get("WorkingDir") != "/tmp" or config.get("Entrypoint") != ["/bin/sh"]
                 or config.get("Cmd") != ["-c", SMOKE]
