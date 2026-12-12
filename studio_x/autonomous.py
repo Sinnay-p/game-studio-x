@@ -181,7 +181,9 @@ class Factory:
         request = {"plan": plan, "task": TASKS[STAGES.index(stage)],
                    "references": str(folder / "references"),
                    "source": str(self.workspaces._project(project_id) / "source"),
-                   "prior_outputs": {s: str(folder / s / "output") for s in state["completed"]}}
+                   "prior_outputs": {s: str(folder / s / "output") for s in state["completed"]},
+                   "prior_artifacts": {s: [entry["path"] for entry in _read(
+                       folder / s / "receipt.json")["artifacts"]] for s in state["completed"]}}
         result = adapter(stage, request, output)
         if not isinstance(result, dict) or result.get("status") not in ("succeeded", "failed"):
             raise ValueError("Invalid adapter outcome")
