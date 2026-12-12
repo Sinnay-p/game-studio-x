@@ -377,11 +377,12 @@ def package_candidate(request, output):
 
 class FactoryBuild:
     """Dispatch only the fixed factory stages; no model-selected tool invocation."""
-    def __init__(self, planner, qa, asset_provider=None):
+    def __init__(self, planner, qa, asset_provider=None, specialist_review=None):
         self.planner = planner
         self.builder = GodotBuilder(planner)
         self.qa = qa
         self.asset_provider = asset_provider
+        self.specialist_review = specialist_review
 
     def __call__(self, stage, request, output):
         if stage in ("design", "asset_plan"):
@@ -393,7 +394,12 @@ class FactoryBuild:
         if stage == "vertical_slice":
             return self.builder(stage, request, output)
         if stage == "qa":
-            return self.qa_with_repair(request, output)
+            result = self.qa_with_repair(request, output)
+            if result["status"] != "succeeded" or self.specialist_review is None:
+                return result
+            review = self.specialist_review(request, output,
+                repaired="repair-selection.json" in result["artifacts"])
+            return {"status": review["status"], "artifacts": result["artifacts"] + review["artifacts"]}
         if stage == "package":
             return package_candidate(request, output)
         raise ValueError("Unsupported build stage")
