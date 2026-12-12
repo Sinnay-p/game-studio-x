@@ -130,6 +130,8 @@ class Factory:
             if not phase.exists() and not phase.is_symlink():
                 return self._status("planned" if not completed else "ready", completed, stage)
             _directory(phase)
+            if not (phase / "claim.json").exists() and not (phase / "claim.json").is_symlink():
+                return self._status("interrupted", completed, stage)
             claim = _read(phase / "claim.json")
             _verify(claim)
             if claim.get("plan_sha256") != plan["sha256"] or claim.get("stage") != stage:
@@ -222,18 +224,26 @@ def main():
     status = commands.add_parser("status")
     status.add_argument("project_id")
     status.add_argument("run_id")
+    run = commands.add_parser("run")
+    run.add_argument("project_id")
+    run.add_argument("run_id")
+    run.add_argument("--adapter", required=True, type=Path, help="Explicit trusted local executable")
+    run.add_argument("--timeout", type=int, default=300)
     args = parser.parse_args()
     try:
         factory = Factory(WorkspaceStore(args.root))
         if args.command == "plan":
             idea = args.idea if args.idea is not None else args.idea_file.read_text(encoding="utf-8")
             result = factory.plan(args.project_id, idea, args.assets)
-        else:
+        elif args.command == "status":
             result = factory.status(args.project_id, args.run_id)
+        else:
+            from studio_x.factory_adapter import TrustedAdapter
+            result = factory.run(args.project_id, args.run_id, TrustedAdapter(args.adapter, args.timeout))
     except (ValueError, OSError) as exc:
         parser.exit(2, f"factory error: {exc}\n")
     print(json.dumps(result, indent=2))
-    return 0
+    return 1 if result.get("state") in ("failed", "interrupted") else 0
 
 
 if __name__ == "__main__":
