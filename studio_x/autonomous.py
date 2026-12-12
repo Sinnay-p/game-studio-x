@@ -229,6 +229,8 @@ def main():
         command.add_argument("--budget-usd", type=float, required=True,
                              help="Estimated API budget per planning stage, not a billing guarantee")
         command.add_argument("--timeout", type=int, default=300)
+        command.add_argument("--specialists", action="store_true",
+                             help="Apply existing specialist domain profiles and add advisory QA to full builds")
 
     intake_options(commands.add_parser("plan"))
     prepare = commands.add_parser("prepare", help="Snapshot the inputs and run both Claude planning stages")
@@ -274,8 +276,10 @@ def main():
             import os
             import sys
             from studio_x.claude_factory import ClaudePlanner, prepare_planning
+            from studio_x.specialists import SpecialistProfiles, SpecialistReview
+            profiles = SpecialistProfiles(Path(__file__).resolve().parents[1]) if args.specialists else None
             planner = ClaudePlanner(args.claude, os.environ.get("ANTHROPIC_API_KEY", ""),
-                                    args.budget_usd, args.timeout)
+                                    args.budget_usd, args.timeout, specialists=profiles)
             full_build = args.command in ("build", "continue-build")
             if full_build:
                 from studio_x.godot_factory import GodotQA, FactoryBuild
@@ -294,7 +298,8 @@ def main():
                     from studio_x.comfy_assets import ComfyAssets
                     media_provider = ComfyAssets(args.comfy_workflow, port=args.comfy_port,
                                                  timeout=args.asset_timeout, reference_images=args.reference_images)
-                adapter = FactoryBuild(planner, qa, media_provider)
+                adapter = FactoryBuild(planner, qa, media_provider,
+                                       SpecialistReview(planner) if args.specialists else None)
             run_id = args.run_id if args.command in ("design", "continue-build") else factory.plan(
                 args.project_id, args.idea if args.idea is not None else
                 args.idea_file.read_text(encoding="utf-8"), args.assets)["id"]
