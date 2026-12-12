@@ -1,4 +1,3 @@
-import hashlib
 import json
 import struct
 import tempfile
@@ -53,7 +52,7 @@ class AssetFactoryTests(unittest.TestCase):
             generated_assets(self.request)
 
     def test_reject_invalid_media_and_unsafe_names(self):
-        for names, data in [(["hero.png"], b"not a PNG"), (["../hero.png"], png()),
+        for names, data in [(["hero.png"], b"not a PNG"), (["hero.png"], png()[:-12]), (["../hero.png"], png()),
                             (["hero.gd"], b"extends Node"), (["hero.png", "HERO.png"], png())]:
             with self.subTest(names=names):
                 with tempfile.TemporaryDirectory() as tmp:
@@ -68,3 +67,37 @@ class AssetFactoryTests(unittest.TestCase):
         self.request["prior_artifacts"] = {"asset_plan": ["asset-plan.md"]}
         with self.assertRaises(ValueError):
             generated_assets(self.request)
+
+
+    def test_build_uses_registered_media_and_repair_reuses_it(self):
+        from unittest.mock import Mock
+        from studio_x.godot_factory import GodotBuilder
+        generated = self.invoke(["hero.png"], png())
+        design = self.root / "design"
+        design.mkdir()
+        (design / "game-brief.md").write_text("Hero game")
+        refs = self.root / "refs"
+        refs.mkdir()
+        request = {"plan": {"assets": []}, "references": str(refs),
+                   "prior_outputs": {"design": str(design), "asset_plan": str(self.out)},
+                   "prior_artifacts": {"asset_plan": generated["artifacts"]}}
+        bundle = {"files": [
+            {"path": "project.godot", "content": '[application]\nrun/main_scene="res://main.tscn"\n'},
+            {"path": "main.tscn", "content": '[gd_scene format=3]\n[node name="Main" type="Node2D"]\n'},
+        ]}
+        planner = Mock()
+        planner.complete.return_value = (json.dumps(bundle), {"schema_version": 1, "status": "failed"})
+        builder = GodotBuilder(planner)
+        vertical = self.root / "vertical"
+        vertical.mkdir()
+        result = builder("vertical_slice", request, vertical)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertIn("game/assets/generated/hero.png", result["artifacts"])
+        self.assertIn("assets/generated/hero.png", planner.complete.call_args.args[1])
+        request["prior_outputs"]["vertical_slice"] = str(vertical)
+        repair = self.root / "repair"
+        repair.mkdir()
+        fixed = builder.repair(request, repair, "script error")
+        self.assertEqual(fixed["status"], "succeeded")
+        self.assertEqual((repair / "game/assets/generated/hero.png").read_bytes(), png())
+        self.assertEqual(planner.complete.call_count, 2)
