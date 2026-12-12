@@ -139,6 +139,7 @@ class CommandCenter:
         session = ""
         activity = ""
         conversation = ""
+        selected_resume = ""
         if handoff_id:
             plan = self.handoff.read_record(pid, handoff_id)
             state = self.history.get(pid, handoff_id)
@@ -149,6 +150,9 @@ class CommandCenter:
             launcher = str(self.provisioner.checkout / "studio")
             launch = "STUDIO_ROOT=" + shlex.quote(str(self.store.root)) + " " + shlex.join(
                 [launcher, "launch", pid, handoff_id])
+            exact_resume = "STUDIO_ROOT=" + shlex.quote(str(self.store.root)) + " " + shlex.join(
+                [launcher, "resume", pid, "--handoff", handoff_id])
+            selected_resume = f'<section><h2>Resume selected session</h2><p>Use this exact session after it exists and the previous Claude process has stopped. Check your terminal first; this does not start a new session or select the latest one.</p><pre><code>{_e(exact_resume)}</code></pre></section>'
             if state["state"] == "prepared":
                 dispatch = self.terminal.get(pid, handoff_id)
                 native = ""
@@ -183,8 +187,8 @@ class CommandCenter:
         <form method="post" action="/prepare">{self.hidden(pid)}
         <div class="field"><label for="skill">Original skill</label><select id="skill" name="skill">{options}</select></div>
         <div class="field"><label for="arguments">Skill arguments (optional)</label><input id="arguments" name="arguments" maxlength="4000" placeholder="Persistent city survival simulation"></div>
-        <button type="submit">Prepare Claude session</button></form></section>{session}{activity}{conversation}{history}
-        <section><h2>Continue an existing game</h2><p>Resume the most recent session from this game directory only, or use its known session ID with <code>--resume</code>. Review effective Claude permissions before running.</p><pre><code>{_e(resume)}</code></pre><small>The Command Center shows initial launch records and recent upstream audit events for a selected session, not a live process monitor. It does not launch playable builds yet.</small></section>"""
+        <button type="submit">Prepare Claude session</button></form></section>{session}{activity}{conversation}{history}{selected_resume}
+        <section><h2>Continue an existing game</h2><p>For an exact registered session, select it from Session history above. The fallback below resumes the most recent session in this game directory. Review effective Claude permissions before running.</p><pre><code>{_e(resume)}</code></pre><small>The Command Center shows initial launch records and recent upstream audit events for a selected session, not a live process monitor. It does not launch playable builds yet.</small></section>"""
 
     def _activity_panel(self, project_id: str, handoff_id: str) -> str:
         refresh = _e(_url(project_id, handoff_id))
