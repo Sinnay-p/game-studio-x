@@ -54,6 +54,39 @@ def _media(path):
     return size
 
 
+def publish_media(media, output, names, origin):
+    """Validate all media before publishing a receipt-bound snapshot."""
+    names = [_name(n) for n in names]
+    if not 1 <= len(names) <= MAX_ASSETS or len(names) != len(set(names)):
+        raise ValueError("Invalid generated asset count")
+    entries = []
+    total = 0
+    for name in names:
+        path = _regular(_directory(media), name)
+        size = _media(path)
+        total += size
+        if total > MAX_TOTAL:
+            raise ValueError("Generated media total exceeds limit")
+        entries.append({"path": name, "bytes": size, "sha256": _digest(path),
+                        "origin": origin, "rights": "unverified"})
+    artifacts = []
+    target = output / "generated"
+    target.mkdir(mode=0o700)
+    try:
+        for entry in entries:
+            name = entry["path"]
+            dest = target / name
+            shutil.copyfile(_regular(media, name), dest)
+            if dest.stat().st_size != entry["bytes"] or _digest(dest) != entry["sha256"]:
+                raise ValueError("Generated media changed during copy")
+            artifacts.append("generated/" + name)
+        _publish(output / "generated-assets.json", {"schema_version": 1, "files": entries})
+    except BaseException:
+        shutil.rmtree(target)
+        raise
+    return artifacts + ["generated-assets.json"]
+
+
 class AssetProvider:
     """One trusted executable invocation; receives planning text and metadata only.
 
@@ -78,7 +111,6 @@ class AssetProvider:
                              "formats": ["png", "wav"]}}
         receipt = {"schema_version": 1, "kind": "trusted_local_asset_provider",
                    "status": "failed", "rights": "unverified"}
-        entries = []
         artifacts = ["asset-provider.json"]
         with tempfile.TemporaryDirectory(prefix="studio-x-assets-") as directory:
             cwd = Path(directory)
@@ -94,32 +126,10 @@ class AssetProvider:
                     payload = json.loads(result.stdout)
                     if not isinstance(payload, dict) or set(payload) != {"files"} or not isinstance(payload["files"], list):
                         raise ValueError("Invalid provider result")
-                    names = [_name(n) for n in payload["files"]]
-                    if not 1 <= len(names) <= MAX_ASSETS or len(names) != len(set(names)):
-                        raise ValueError("Invalid generated asset count")
-                    total = 0
-                    for name in names:
-                        path = _regular(_directory(media), name)
-                        size = _media(path)
-                        total += size
-                        if total > MAX_TOTAL:
-                            raise ValueError("Generated media total exceeds limit")
-                        entries.append({"path": name, "bytes": size, "sha256": _digest(path),
-                                        "origin": "configured_provider", "rights": "unverified"})
+                    artifacts += publish_media(media, output, payload["files"], "configured_provider")
                 except (ValueError, OSError, UnicodeError, RecursionError):
                     receipt["reason"] = "invalid_provider_output"
                 else:
-                    target = output / "generated"
-                    target.mkdir(mode=0o700)
-                    for entry in entries:
-                        name = entry["path"]
-                        dest = target / name
-                        shutil.copyfile(_regular(media, name), dest)
-                        if dest.stat().st_size != entry["bytes"] or _digest(dest) != entry["sha256"]:
-                            raise ValueError("Generated media changed during copy")
-                        artifacts.append("generated/" + name)
-                    _publish(output / "generated-assets.json", {"schema_version": 1, "files": entries})
-                    artifacts.append("generated-assets.json")
                     receipt["status"] = "succeeded"
         _publish(output / "asset-provider.json", receipt)
         return {"status": receipt["status"], "artifacts": artifacts}
