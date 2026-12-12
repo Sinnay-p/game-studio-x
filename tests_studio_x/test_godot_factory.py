@@ -142,7 +142,7 @@ class GodotFactoryTests(unittest.TestCase):
         planner = unittest.mock.Mock()
         original = bundle()
         repaired = bundle()
-        repaired["files"][2]["content"] = "extends Node2D\\n# repaired"
+        repaired["files"][2]["content"] = "extends Node2D\n# repaired"
         planner.complete.side_effect = [
             (json.dumps(original), {"schema_version": 1, "status": "failed"}),
             (json.dumps(repaired), {"schema_version": 1, "status": "failed"}),
@@ -186,3 +186,16 @@ class GodotFactoryTests(unittest.TestCase):
         outcome = FactoryBuild(planner, qa).qa_with_repair(self.request, self.output)
         self.assertEqual(outcome["status"], "failed")
         planner.complete.assert_not_called()
+
+
+    def test_unregistered_repair_selection_cannot_change_package(self):
+        from studio_x.workspaces import _publish
+        qa_root = self.root / "qa"
+        qa_root.mkdir()
+        vertical = self.root / "vertical"
+        vertical.mkdir()
+        _publish(qa_root / "repair-selection.json", {"schema_version": 1, "kind": "repaired_candidate"})
+        request = {"prior_outputs": {"qa": str(qa_root), "vertical_slice": str(vertical)},
+                   "prior_artifacts": {"qa": ["qa.json"], "vertical_slice": ["manifest.json"]}}
+        with self.assertRaisesRegex(ValueError, "not bound to the QA receipt"):
+            package_candidate(request, self.output)
