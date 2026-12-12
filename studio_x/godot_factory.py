@@ -1,6 +1,7 @@
 """Native Godot source generation and offline startup QA; no host game execution."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -86,7 +87,12 @@ def collect_assets(request):
         name = entry["path"]
         if Path(name).suffix.lower() not in MEDIA:
             continue
-        target = safe_name("assets/base/" + name)
+        try:
+            target = safe_name("assets/base/" + name)
+        except ValueError:
+            target = "assets/base/ref-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:24] + Path(name).suffix.lower()
+        if target.lower() in {p.lower() for p in result}:
+            target = "assets/base/ref-" + hashlib.sha256(name.encode("utf-8")).hexdigest()[:24] + Path(name).suffix.lower()
         path = _regular(root, name)
         size = path.stat().st_size
         total += size
@@ -117,11 +123,12 @@ class GodotBuilder:
         assets = collect_assets(request)
         inputs = {"brief": _read_planning(request, "design", "game-brief.md"),
                   "asset_plan": _read_planning(request, "asset_plan", "asset-plan.md"),
-                  "available_media": list(assets)}
+                  "available_media": [{"source": path.relative_to(Path(request["references"])).as_posix(),
+                                       "game_path": target} for target, path in assets.items()]}
         prompt = (
             "Build a minimal original playable 2D Godot 4 game from the following creative input. "
             "Return only a JSON object with files: an array of objects with path and content strings. "
-            "Include project.godot with run/main_scene=\\"res://main.tscn\\" and main.tscn. "
+            'Include project.godot with run/main_scene="res://main.tscn" and main.tscn. '
             "Use GDScript, compatibility renderer, keyboard controls, readable UI, a complete core loop, "
             "win/loss and restart. Include meaningful gameplay, not a mockup. Use supplied media paths "
             "where appropriate; generate simple original procedural placeholder visuals where needed. "
