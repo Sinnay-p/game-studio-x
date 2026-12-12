@@ -243,6 +243,8 @@ def main():
         command.add_argument("--godot-image", required=True, help="Trusted local Docker image ID, sha256:...")
         command.add_argument("--docker-socket", type=Path, default=Path("/var/run/docker.sock"))
         command.add_argument("--qa-timeout", type=int, default=180)
+        command.add_argument("--asset-provider", type=Path, help="Explicit trusted local PNG/WAV generation executable")
+        command.add_argument("--asset-timeout", type=int, default=300)
 
     build = commands.add_parser("build", help="Run idea to local Godot source candidate")
     intake_options(build)
@@ -273,10 +275,20 @@ def main():
                 from studio_x.godot_factory import GodotQA, FactoryBuild
                 qa = GodotQA(args.godot_image, args.docker_socket, args.qa_timeout)
                 qa.preflight()
-                adapter = FactoryBuild(planner, qa)
+                from studio_x.asset_factory import AssetProvider
+                media_provider = (AssetProvider(args.asset_provider, args.asset_timeout)
+                                  if args.asset_provider else None)
+                adapter = FactoryBuild(planner, qa, media_provider)
             run_id = args.run_id if args.command in ("design", "continue-build") else factory.plan(
                 args.project_id, args.idea if args.idea is not None else
                 args.idea_file.read_text(encoding="utf-8"), args.assets)["id"]
+            if full_build and args.asset_provider:
+                state = factory.status(args.project_id, run_id)
+                if "asset_plan" in state["completed"]:
+                    phase = factory._folder(args.project_id, run_id) / "asset_plan"
+                    names = {entry["path"] for entry in _read(phase / "receipt.json")["artifacts"]}
+                    if "generated-assets.json" not in names:
+                        raise ValueError("This run already completed planning without media generation; start a new build")
             print("Factory run: " + run_id, file=sys.stderr, flush=True)
             state = (factory.run(args.project_id, run_id, adapter) if full_build else
                      prepare_planning(factory, args.project_id, run_id, planner))
