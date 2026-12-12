@@ -80,9 +80,17 @@ ComfyUI API reference: https://github.com/Comfy-Org/docs/blob/main/development/c
 
 This pilot supports one reference image per ComfyUI workflow, PNG output, and a single operator-configured graph. It does not yet automatically derive per-asset workflows, animate characters, infer visual consistency, or generate high-fidelity audio. Rights remain unverified.
 
+## Specialist-led factory (experimental)
+
+Add `--specialists` to `prepare`, `design`, `build`, or `continue-build` to apply the existing upstream specialist domain profiles. The factory uses a fixed stage-to-role map: game-designer for design, art-director for asset planning and pixel synthesis, godot-specialist for source generation and repair, and qa-lead for a separate source/evidence review after successful startup QA.
+
+The controller reads only the named domain sections from the trusted control-plane checkout's `.claude/agents/*.md` files, snapshots their hashes and records the source path and section names in each provider receipt. It does not import interactive collaboration instructions, tools, hooks, memory or delegation permissions, and it does not spawn native Claude Code subagents. The same restricted text-only Claude transport and deterministic artifact validators remain in force. A changed/missing profile or different specialist mode on resume is rejected for completed stages; keep the same checkout and flag until the run is complete.
+
+The QA specialist receives a bounded source subset, design brief and exact successful startup receipt, including the corrected candidate when repair was selected. It records `qa/output/specialist-review.md` and `specialist-review.json`. Omissions and truncated brief are explicit. This is advisory source analysis, not a gameplay test or release verdict. Review generation failure stops a specialist-enabled build; findings themselves do not imply a failed or passed gameplay test. The additional review makes at most one extra model call (six total including pixel synthesis and one repair). The existing per-call estimated budget is not a hard aggregate billing cap. Without the flag, normal factory behavior is unchanged.
+
 ## Next implementation gates
 
-1. Shared project-level lock with interactive launchers; cancellation and explicit interrupted-claim reconciliation.
+1. Interactive session locking is implemented for cooperating launchers; add shared factory/project-level locking where needed, cancellation and explicit interrupted-claim reconciliation.
 2. Verify one live planning run and provider-side cost policy; add OS-isolated write-capable Claude adapter with controlled tool permissions, then prove a real game build. The restricted Claude transport now also supports returning inert source bundles to a host-side validator. Claude itself cannot write or execute game code.
 3. Verify the full build and repair path against real Claude and a trusted Godot image; verify local ComfyUI with a real image-conditioned workflow, add multi-asset semantic scheduling, animation/audio providers, rights review, gameplay tests and native export.
 4. Command Center one-brief intake and live status, then local candidate export. Human playtest and separate publication authorization.
