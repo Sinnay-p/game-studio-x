@@ -337,8 +337,14 @@ def package_candidate(request, output):
     qa_root = _directory(Path(request["prior_outputs"]["qa"]))
     qa_path = qa_root / "qa.json"
     selection_path = qa_root / "repair-selection.json"
-    if selection_path.exists() or selection_path.is_symlink():
+    declared = request.get("prior_artifacts", {}).get("qa", [])
+    selected = "repair-selection.json" in declared
+    if selected != (selection_path.exists() or selection_path.is_symlink()):
+        raise ValueError("Repair selection is not bound to the QA receipt")
+    if selected:
         selection = _read(selection_path)
+        if not {"repaired/manifest.json", "retest/qa.json"}.issubset(declared):
+            raise ValueError("Repaired source and retest must be recorded artifacts")
         if selection.get("kind") != "repaired_candidate":
             raise ValueError("Invalid repair selection")
         repaired = _directory(qa_root / "repaired")
@@ -348,6 +354,10 @@ def package_candidate(request, output):
             raise ValueError("Repair selection does not match retest")
         request = {**request, "prior_outputs": {**request["prior_outputs"], "vertical_slice": str(repaired)}}
     root, game, names = game_manifest(request)
+    required = {"repaired/game/" + name for name in names} if selected else {"game/" + name for name in names}
+    bound = declared if selected else request.get("prior_artifacts", {}).get("vertical_slice", [])
+    if not required.issubset(bound) or (not selected and ("manifest.json" not in bound or "qa.json" not in declared)):
+        raise ValueError("Candidate source or QA was not recorded in stage receipts")
     qa = _read(qa_path)
     if (qa.get("kind"), qa.get("status"), qa.get("manifest_sha256"), qa.get("container_removed")) != (
             "offline_startup_smoke", "succeeded", _digest(root / "manifest.json"), True):
@@ -358,7 +368,7 @@ def package_candidate(request, output):
             zipped.write(_regular(game, name), name)
     _publish(output / "candidate.json", {"schema_version": 1, "kind": "local_godot_source_candidate",
              "archive_sha256": _digest(archive), "manifest_sha256": _digest(root / "manifest.json"),
-             "repaired": selection_path.exists(), "startup_smoke_passed": True,
+             "repaired": selected, "startup_smoke_passed": True,
              "gameplay_verified": False, "commercial_rights_verified": False, "publication_authorized": False})
     return {"status": "succeeded", "artifacts": ["game-candidate.zip", "candidate.json"]}
 
