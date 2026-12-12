@@ -78,3 +78,26 @@ class SpecialistFactoryTests(unittest.TestCase):
             (out / "qa.json").write_text(json.dumps({"status": "succeeded"}))
             with self.assertRaises(ValueError):
                 reviewer(request, out, repaired=False)
+
+
+    def test_resume_rejects_mode_switch_and_preserves_matching_profile(self):
+        from studio_x.autonomous import Factory
+        from studio_x.specialists import validate_specialist_resume
+        from studio_x.workspaces import WorkspaceStore, _publish
+        profiles = SpecialistProfiles(Path(__file__).resolve().parents[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WorkspaceStore(Path(tmp))
+            store.create_project("alpha", "Alpha", "godot")
+            factory = Factory(store)
+            run = factory.plan("alpha", "Survive waves")
+            def adapter(stage, request, output):
+                _publish(output / "provider.json", {"specialist": profiles.context(stage)[1]})
+                return {"status": "succeeded", "artifacts": ["provider.json"]}
+            factory.advance("alpha", run["id"], adapter)
+            validate_specialist_resume(factory, "alpha", run["id"], profiles)
+            with self.assertRaisesRegex(ValueError, "Specialist mode or profile changed"):
+                validate_specialist_resume(factory, "alpha", run["id"], None)
+            changed = Mock()
+            changed.context.return_value = ("other", {"role": "other"})
+            with self.assertRaises(ValueError):
+                validate_specialist_resume(factory, "alpha", run["id"], changed)
