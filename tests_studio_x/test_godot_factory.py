@@ -127,3 +127,62 @@ class GodotFactoryTests(unittest.TestCase):
 
     def test_startup_marker_is_required(self):
         self.assertFalse(GodotQA.clean_result(ProcessResult("succeeded", 0, b"Godot Engine", b"", 12, 0.1)))
+
+
+    def test_single_repair_retests_and_packages_replacement(self):
+        import hashlib
+        import zipfile
+        from studio_x.autonomous import Factory
+        from studio_x.godot_factory import FactoryBuild
+        from studio_x.workspaces import WorkspaceStore, _publish
+        store = WorkspaceStore(self.root / "private")
+        store.create_project("alpha", "Alpha", "godot")
+        factory = Factory(store)
+        plan = factory.plan("alpha", "Survive waves")
+        planner = unittest.mock.Mock()
+        original = bundle()
+        repaired = bundle()
+        repaired["files"][2]["content"] = "extends Node2D\\n# repaired"
+        planner.complete.side_effect = [
+            (json.dumps(original), {"schema_version": 1, "status": "failed"}),
+            (json.dumps(repaired), {"schema_version": 1, "status": "failed"}),
+        ]
+        def planning(stage, request, output):
+            name = {"design": "game-brief.md", "asset_plan": "asset-plan.md"}[stage]
+            (output / name).write_text("survive waves")
+            return {"status": "succeeded", "artifacts": [name]}
+        planner.side_effect = planning
+        calls = []
+        def qa(stage, request, output):
+            source = Path(request["prior_outputs"]["vertical_slice"])
+            calls.append(source)
+            ok = len(calls) == 2
+            _publish(output / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke",
+                     "status": "succeeded" if ok else "failed",
+                     "manifest_sha256": hashlib.sha256((source / "manifest.json").read_bytes()).hexdigest(),
+                     "container_removed": True, "process_status": "succeeded"})
+            (output / "engine.log").write_text("Godot Engine" if ok else "SCRIPT ERROR: bad script")
+            return {"status": "succeeded" if ok else "failed", "artifacts": ["qa.json", "engine.log"]}
+        state = factory.run("alpha", plan["id"], FactoryBuild(planner, qa))
+        self.assertEqual(state["state"], "adapter_stages_complete")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(planner.complete.call_count, 2)
+        self.assertIn("SCRIPT ERROR", planner.complete.call_args.args[1])
+        run_dir = factory._folder("alpha", plan["id"])
+        self.assertTrue((run_dir / "qa/output/repair-selection.json").is_file())
+        with zipfile.ZipFile(run_dir / "package/output/game-candidate.zip") as zipped:
+            self.assertIn(b"# repaired", zipped.read("scripts/main.gd"))
+        self.assertNotIn("# repaired", (run_dir / "vertical_slice/output/game/scripts/main.gd").read_text())
+
+    def test_no_repair_on_timeout(self):
+        from studio_x.godot_factory import FactoryBuild
+        from studio_x.workspaces import _publish
+        planner = unittest.mock.Mock()
+        def qa(stage, request, output):
+            _publish(output / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke",
+                     "status": "failed", "container_removed": True, "process_status": "timed_out"})
+            (output / "engine.log").write_text("timeout")
+            return {"status": "failed", "artifacts": ["qa.json", "engine.log"]}
+        outcome = FactoryBuild(planner, qa).qa_with_repair(self.request, self.output)
+        self.assertEqual(outcome["status"], "failed")
+        planner.complete.assert_not_called()
