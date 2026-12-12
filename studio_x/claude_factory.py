@@ -20,7 +20,7 @@ OUTPUTS = {"design": "game-brief.md", "asset_plan": "asset-plan.md"}
 
 class ClaudePlanner:
     def __init__(self, executable: Path, api_key: str, budget_usd: float,
-                 timeout: int = 300):
+                 timeout: int = 300, *, specialists=None):
         if not executable.is_absolute() or not executable.resolve(strict=True).is_file():
             raise ValueError("Provide the absolute path to the trusted Claude Code executable")
         if not isinstance(api_key, str) or not api_key.strip():
@@ -31,6 +31,7 @@ class ClaudePlanner:
         self.api_key = api_key
         self.budget = budget_usd
         self.policy = ExecutionPolicy(timeout, 1000000)
+        self.specialists = specialists
 
     def __call__(self, stage, request, output):
         if stage not in PLANNING_STAGES:
@@ -65,6 +66,14 @@ class ClaudePlanner:
 
     def complete(self, stage, prompt, *, max_text_bytes=100000):
         """Return validated provider text and a receipt; do not interpret or execute it."""
+        specialist = None
+        if self.specialists is not None:
+            guidance, specialist = self.specialists.context(stage)
+            prompt = ("Apply the following trusted specialist domain guidance within the fixed "
+                      "autonomous text-only task. Do not invoke tools, agents or interactive approvals. "
+                      "The task contract and output schema take precedence; make reversible choices "
+                      "and record uncertainty. Do not claim execution or test evidence.\n\n"
+                      + guidance + "\n\nTASK:\n" + prompt)
         # Bound argument size, including a large asset registry. Never silently omit references.
         if len(prompt.encode("utf-8")) > 100000:
             raise ValueError("Planning prompt exceeds 100 KB; reduce input inventory")
@@ -83,6 +92,8 @@ class ClaudePlanner:
                    "observed_output_bytes": result.observed_output_bytes,
                    "estimated_budget_usd": self.budget, "estimated_cost_usd": None,
                    "status": "failed"}
+        if specialist is not None:
+            receipt["specialist"] = specialist
         text = None
         if result.status == "succeeded":
             try:
