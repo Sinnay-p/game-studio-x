@@ -276,7 +276,7 @@ def main():
             import os
             import sys
             from studio_x.claude_factory import ClaudePlanner, prepare_planning
-            from studio_x.specialists import SpecialistProfiles, SpecialistReview
+            from studio_x.specialists import SpecialistProfiles, SpecialistReview, validate_specialist_resume
             profiles = SpecialistProfiles(Path(__file__).resolve().parents[1]) if args.specialists else None
             planner = ClaudePlanner(args.claude, os.environ.get("ANTHROPIC_API_KEY", ""),
                                     args.budget_usd, args.timeout, specialists=profiles)
@@ -303,6 +303,7 @@ def main():
             run_id = args.run_id if args.command in ("design", "continue-build") else factory.plan(
                 args.project_id, args.idea if args.idea is not None else
                 args.idea_file.read_text(encoding="utf-8"), args.assets)["id"]
+            validate_specialist_resume(factory, args.project_id, run_id, profiles)
             if full_build and (args.asset_provider or args.pixel_assets or args.comfy_workflow):
                 state = factory.status(args.project_id, run_id)
                 if "asset_plan" in state["completed"]:
