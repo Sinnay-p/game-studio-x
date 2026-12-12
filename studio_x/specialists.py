@@ -122,3 +122,25 @@ class SpecialistReview:
             artifacts.append("specialist-review.md")
         _publish(output / "specialist-review.json", receipt)
         return {"status": receipt["status"], "artifacts": artifacts}
+
+
+def validate_specialist_resume(factory, project_id, run_id, profiles):
+    """Do not silently enable, disable or change specialist profiles mid-run."""
+    state = factory.status(project_id, run_id)
+    folder = factory._folder(project_id, run_id)
+    for stage in state["completed"]:
+        role_stage = "qa_review" if stage == "qa" else stage
+        if role_stage not in ROLES:
+            continue
+        phase = folder / stage
+        names = {entry["path"] for entry in _read(phase / "receipt.json")["artifacts"]}
+        name = "specialist-review.json" if stage == "qa" else "provider.json"
+        evidence = _read(_regular(_directory(phase / "output"), name)).get("specialist") if name in names else None
+        expected = profiles.context(role_stage)[1] if profiles is not None else None
+        if evidence != expected:
+            raise ValueError("Specialist mode or profile changed since completed stage " + stage + "; start a new build or restore the original mode/profile")
+        if stage == "qa" and "repaired/provider.json" in names:
+            evidence = _read(_regular(_directory(phase / "output"), "repaired/provider.json")).get("specialist")
+            expected = profiles.context("repair")[1] if profiles is not None else None
+            if evidence != expected:
+                raise ValueError("Repair specialist profile changed")
