@@ -6,6 +6,7 @@ The local ComfyUI service and its installed nodes are trusted by the operator.
 from __future__ import annotations
 
 import copy
+import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -58,7 +59,11 @@ class ComfyAssets:
             raise ValueError("Invalid local ComfyUI port or timeout")
         if not workflow.is_file() or workflow.stat().st_size > 512000:
             raise ValueError("Provide a trusted API workflow JSON of at most 512 KB")
-        self.graph = json.loads(workflow.read_text(encoding="utf-8"))
+        workflow_bytes = workflow.read_bytes()
+        if len(workflow_bytes) > 512000:
+            raise ValueError("Workflow exceeds byte limit")
+        self.workflow_sha256 = hashlib.sha256(workflow_bytes).hexdigest()
+        self.graph = json.loads(workflow_bytes)
         if type(reference_images) is not bool:
             raise ValueError("Expected explicit boolean reference image policy")
         bind_workflow(self.graph, "preflight", "reference.png" if reference_images else None, "studio-x/preflight/art")
@@ -120,7 +125,8 @@ class ComfyAssets:
         run = uuid4().hex
         prefix = "studio-x/" + run + "/art"
         receipt = {"schema_version": 1, "kind": "local_comfyui", "status": "failed",
-                   "rights": "unverified", "prompt_id": None}
+                   "rights": "unverified", "prompt_id": None, "workflow_sha256": self.workflow_sha256,
+                   "output_folder": "studio-x/" + run, "uploaded_reference": None}
         artifacts = ["asset-provider.json"]
         with tempfile.TemporaryDirectory(prefix="studio-x-comfy-") as directory:
             cwd = Path(directory)
@@ -137,6 +143,7 @@ class ComfyAssets:
                     graph = bind_workflow(self.graph, prompt, reference, prefix)
                     _publish(output / "reference-images.json", {"schema_version": 1, "files": [entry]})
                     artifacts.append("reference-images.json")
+                    receipt["uploaded_reference"] = reference
                     self._upload(cwd / entry["staged_path"], reference)
                 else:
                     graph = bind_workflow(self.graph, prompt, None, prefix)
