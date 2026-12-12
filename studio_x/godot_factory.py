@@ -123,10 +123,12 @@ class GodotBuilder:
         return self.generate(request, output)
 
     def generate(self, request, output, repair=None):
-        assets = collect_assets(request)
+        from studio_x.asset_factory import generated_assets
+        assets = {**collect_assets(request), **generated_assets(request)}
         inputs = {"brief": _read_planning(request, "design", "game-brief.md"),
                   "asset_plan": _read_planning(request, "asset_plan", "asset-plan.md"),
-                  "available_media": [{"source": path.relative_to(Path(request["references"])).as_posix(),
+                  "available_media": [{"source": (path.relative_to(Path(request["references"])).as_posix()
+                                                if target.startswith("assets/base/") else "generated/" + path.name),
                                        "game_path": target} for target, path in assets.items()]}
         if repair is not None:
             inputs["repair"] = repair
@@ -185,7 +187,7 @@ class GodotBuilder:
         files = {}
         total = 0
         for name in names:
-            if name.startswith("assets/base/"):
+            if name.startswith(("assets/base/", "assets/generated/")):
                 continue
             path = _regular(game, name)
             total += path.stat().st_size
@@ -375,14 +377,19 @@ def package_candidate(request, output):
 
 class FactoryBuild:
     """Dispatch only the fixed factory stages; no model-selected tool invocation."""
-    def __init__(self, planner, qa):
+    def __init__(self, planner, qa, asset_provider=None):
         self.planner = planner
         self.builder = GodotBuilder(planner)
         self.qa = qa
+        self.asset_provider = asset_provider
 
     def __call__(self, stage, request, output):
         if stage in ("design", "asset_plan"):
-            return self.planner(stage, request, output)
+            planned = self.planner(stage, request, output)
+            if stage != "asset_plan" or planned["status"] != "succeeded" or self.asset_provider is None:
+                return planned
+            generated = self.asset_provider(request, output)
+            return {"status": generated["status"], "artifacts": planned["artifacts"] + generated["artifacts"]}
         if stage == "vertical_slice":
             return self.builder(stage, request, output)
         if stage == "qa":
