@@ -105,19 +105,54 @@ def publish_media(media, output, names, origin):
     return artifacts + ["generated-assets.json"]
 
 
+MAX_REFERENCE_IMAGES = 12
+MAX_REFERENCE_BYTES = 24 * 1024 * 1024
+
+
+def stage_reference_images(request, cwd):
+    """Copy only verified PNG bytes into the provider's disposable directory."""
+    root = _directory(Path(request["references"]))
+    selected = [entry for entry in request["plan"]["assets"]
+                if Path(entry["path"]).suffix.lower() == ".png"]
+    if len(selected) > MAX_REFERENCE_IMAGES:
+        raise ValueError("Too many reference images; reduce the reference set")
+    target = cwd / "references"
+    target.mkdir(mode=0o700)
+    entries = []
+    total = 0
+    for i, entry in enumerate(selected):
+        path = _regular(root, entry["path"])
+        size = path.stat().st_size
+        total += size
+        if total > MAX_REFERENCE_BYTES or size != entry["bytes"] or _digest(path) != entry["sha256"]:
+            raise ValueError("Reference image changed or exceeds byte limit")
+        name = f"reference-{i + 1:02d}.png"
+        dest = target / name
+        shutil.copyfile(path, dest)
+        if dest.stat().st_size != size or _digest(dest) != entry["sha256"]:
+            raise ValueError("Reference image changed during copy")
+        _media(dest)
+        entries.append({"source": entry["path"], "staged_path": "references/" + name,
+                        "bytes": size, "sha256": entry["sha256"], "rights": "unverified"})
+    return entries
+
+
 class AssetProvider:
-    """One trusted executable invocation; receives planning text and metadata only.
+    """One trusted executable invocation; optional explicit reference pixel handoff.
 
     The host's existing bounded process runtime strips ambient credentials. The
     executable is trusted, not sandboxed. Model outputs never select commands.
     """
-    def __init__(self, executable: Path, timeout=300):
+    def __init__(self, executable: Path, timeout=300, *, reference_images=False):
         if not executable.is_absolute():
             raise ValueError("Provide an absolute trusted asset-provider executable")
         self.executable = executable.resolve(strict=True)
         if not self.executable.is_file() or not os.access(self.executable, os.X_OK):
             raise ValueError("Asset provider must be executable")
         self.policy = ExecutionPolicy(timeout, 65536)
+        if type(reference_images) is not bool:
+            raise ValueError("Expected explicit boolean reference image policy")
+        self.reference_images = reference_images
 
     def __call__(self, request, output):
         plan = _regular(output, "asset-plan.md")
@@ -135,6 +170,11 @@ class AssetProvider:
             input_path = cwd / "request.json"
             media = cwd / "media"
             media.mkdir(mode=0o700)
+            if self.reference_images:
+                entries = stage_reference_images(request, cwd)
+                inputs.update(schema_version=2, reference_images=entries)
+                _publish(output / "reference-images.json", {"schema_version": 1, "files": entries})
+                artifacts.append("reference-images.json")
             _publish(input_path, inputs)
             result = run_trusted_process([str(self.executable), str(input_path), str(media)], cwd, self.policy)
             receipt.update(process_status=result.status, exit_code=result.exit_code,

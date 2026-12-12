@@ -55,15 +55,36 @@ A successful run produces `runs/factory-RUN_ID/package/output/game-candidate.zip
 
 Add `--pixel-assets` to the full build command to generate small transparent PNG sprites and short WAV sound effects from the existing asset plan. Claude returns a bounded JSON pixel grid/palette and tone specification; trusted Python code renders actual media locally. No generated code is executed. This is intentionally a low-fidelity pixel-art/sound-effect mode, not a diffusion image model, a music model, or a full sprite-animation pipeline. It makes one additional Claude call with the same per-call estimated budget. Asset rights remain unverified.
 
-Alternatively pass `--asset-provider /absolute/path/to/trusted-executable` (optionally `--asset-timeout 300`). The explicitly configured executable receives two arguments: a JSON request path containing the asset plan, base-asset metadata and limits; and an empty media directory. It must output a JSON object `{"files":["hero.png","hit.wav"]}` to stdout. Only flat portable lowercase PNG/WAV filenames are accepted, up to 24 assets, 8 MiB each and 32 MiB total. PNG headers, dimensions, chunk checksums and container completeness, and WAV parameters/data length are checked; actual media decoding/import remains part of Godot QA. No reference pixels are provided to this adapter in v1. The child does not inherit API credentials. Use only a trusted local executable, such as a wrapper around a separately configured local generation service. It is not an OS sandbox, and external cost limits are not enforced by Studio X. No bundled cloud image/audio integration is claimed.
+Alternatively pass `--asset-provider /absolute/path/to/trusted-executable` (optionally `--asset-timeout 300`). The explicitly configured executable receives two arguments: a JSON request path containing the asset plan, base-asset metadata and limits; and an empty media directory. It must output a JSON object `{"files":["hero.png","hit.wav"]}` to stdout. Only flat portable lowercase PNG/WAV filenames are accepted, up to 24 assets, 8 MiB each and 32 MiB total. PNG headers, dimensions, chunk checksums and container completeness, and WAV parameters/data length are checked; actual media decoding/import remains part of Godot QA. Reference pixels are not provided by default. Add the explicit flag described below to enable verified PNG handoff. The child does not inherit API credentials. Use only a trusted local executable, such as a wrapper around a separately configured local generation service. It is not an OS sandbox, and external cost limits are not enforced by Studio X. No bundled cloud image/audio integration is claimed.
 
 Both options register generated files and digests in the asset-plan stage receipt. The builder receives their exact paths under assets/generated and reuses the same media during repair. Base assets remain separate under assets/base. Completed asset-plan stages are never replayed to regenerate media; a previously completed plan without generation cannot be retrofitted by adding either option on resume. Failed or ambiguous generation stops the run. Without either option, the previous build behavior remains unchanged.
+
+## Reference-aware and local ComfyUI assets (experimental)
+
+Add `--reference-images` to an external `--asset-provider` build to share copies of the verified PNG references with that trusted executable. The version-2 request includes `reference_images` with relative staged paths, original names, sizes and hashes. The provider receives only a temporary PNG subset (up to 12 images, 24 MiB total, max dimensions 2048); no arbitrary source files or credentials. The factory records the handoff manifest in the asset-plan receipt. Without the flag the original metadata-only provider contract is unchanged. The trusted executable is not a security sandbox.
+
+For a real local image generation service, use an operator-owned ComfyUI API-format workflow:
+
+```sh
+./studio factory build below-zero --idea-file ./game-idea.md \
+  --assets ./base-assets --claude "$(command -v claude)" \
+  --budget-usd 0.50 --godot-image "$GODOT_IMAGE_ID" \
+  --comfy-workflow ./art-workflow-api.json --reference-images
+```
+
+Install and configure ComfyUI separately, including the desired model and any required nodes. Export a reviewed API-format workflow, set the positive CLIPTextEncode text input to `$STUDIO_PROMPT`, every SaveImage filename_prefix to `$STUDIO_PREFIX`, and for image conditioning set a LoadImage image input to `$STUDIO_REFERENCE`. Use a real image-conditioned workflow (LoadImage must feed its conditioning path); the controller validates placeholder placement, not creative effectiveness. Optional SaveImage node titles of the form `Studio Asset: hero` give generated files a semantic prefix. The model cannot select or edit nodes. For text-only generation omit the reference flag and reference placeholder.
+
+The adapter communicates only with the local ComfyUI HTTP endpoint at 127.0.0.1 (default port 8188, configurable with `--comfy-port`). With reference sharing it uploads the first PNG from the deterministic reference inventory, records which image was used, injects the existing asset plan into the prompt, submits one workflow, polls history, and downloads only matching SaveImage PNG outputs in the unique run folder. Uses the same media integrity validation and immutable registry as other providers. Set `--asset-timeout` (up to 300 seconds); a timeout or unknown submission outcome fails closed and is not automatically replayed. It does not cancel potentially running server work, delete server history, or clean up uploaded images/output files from ComfyUI. Use a dedicated local instance and manage its retention. Local installed nodes and the operator-selected graph are trusted; nodes may have their own network or billing behavior, which the controller does not sandbox or limit. No live ComfyUI integration has been verified here.
+
+ComfyUI API reference: https://github.com/Comfy-Org/docs/blob/main/development/comfyui-server/comms_routes.mdx
+
+This pilot supports one reference image per ComfyUI workflow, PNG output, and a single operator-configured graph. It does not yet automatically derive per-asset workflows, animate characters, infer visual consistency, or generate high-fidelity audio. Rights remain unverified.
 
 ## Next implementation gates
 
 1. Shared project-level lock with interactive launchers; cancellation and explicit interrupted-claim reconciliation.
 2. Verify one live planning run and provider-side cost policy; add OS-isolated write-capable Claude adapter with controlled tool permissions, then prove a real game build. The restricted Claude transport now also supports returning inert source bundles to a host-side validator. Claude itself cannot write or execute game code.
-3. Verify the full build and repair path against real Claude and a trusted Godot image; add high-fidelity image/audio and reference-image provider adapters, rights review, gameplay tests and native export.
+3. Verify the full build and repair path against real Claude and a trusted Godot image; verify local ComfyUI with a real image-conditioned workflow, add multi-asset semantic scheduling, animation/audio providers, rights review, gameplay tests and native export.
 4. Command Center one-brief intake and live status, then local candidate export. Human playtest and separate publication authorization.
 
 Keep original upstream workflows unchanged. No private game data belongs in this public repo.
