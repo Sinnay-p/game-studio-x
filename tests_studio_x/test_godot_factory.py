@@ -83,10 +83,47 @@ class GodotFactoryTests(unittest.TestCase):
 
     def test_qa_rejects_error_logs_even_with_zero_exit(self):
         for log in (b"SCRIPT ERROR: parse failed", b"ERROR: Cannot load scene"):
-            result = ProcessResult("succeeded", 0, log, b"", len(log), 0.1)
+            result = ProcessResult("succeeded", 0, b"Godot Engine\n" + log + b"\nSTUDIO_X_SMOKE_COMPLETE\n", b"", len(log), 0.1)
             self.assertFalse(GodotQA.clean_result(result))
-        self.assertTrue(GodotQA.clean_result(ProcessResult("succeeded", 0, b"Godot Engine", b"", 12, 0.1)))
+        self.assertTrue(GodotQA.clean_result(ProcessResult("succeeded", 0, b"Godot Engine\nSTUDIO_X_SMOKE_COMPLETE\n", b"", 38, 0.1)))
 
     def test_package_never_uses_unverified_qa(self):
         with self.assertRaises(ValueError):
             package_candidate(self.request, self.output)
+
+
+    def test_factory_dispatch_packages_exact_source(self):
+        import hashlib
+        import zipfile
+        from studio_x.autonomous import Factory
+        from studio_x.godot_factory import FactoryBuild
+        from studio_x.workspaces import WorkspaceStore, _publish
+        store = WorkspaceStore(self.root / "private")
+        store.create_project("alpha", "Alpha", "godot")
+        factory = Factory(store)
+        plan = factory.plan("alpha", "Survive waves")
+        planner = unittest.mock.Mock()
+        planner.complete.return_value = (json.dumps(bundle()), {"schema_version": 1, "status": "failed"})
+
+        def planning(stage, request, output):
+            name = {"design": "game-brief.md", "asset_plan": "asset-plan.md"}[stage]
+            (output / name).write_text("survive waves")
+            return {"status": "succeeded", "artifacts": [name]}
+        planner.side_effect = planning
+
+        def qa(stage, request, output):
+            source = Path(request["prior_outputs"]["vertical_slice"])
+            _publish(output / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke",
+                     "status": "succeeded", "manifest_sha256": hashlib.sha256(
+                         (source / "manifest.json").read_bytes()).hexdigest(), "container_removed": True})
+            return {"status": "succeeded", "artifacts": ["qa.json"]}
+
+        state = factory.run("alpha", plan["id"], FactoryBuild(planner, qa))
+        self.assertEqual(state["state"], "adapter_stages_complete")
+        self.assertFalse(state["game_verified"])
+        archive = factory._folder("alpha", plan["id"]) / "package/output/game-candidate.zip"
+        with zipfile.ZipFile(archive) as zipped:
+            self.assertEqual(set(zipped.namelist()), {"project.godot", "main.tscn", "scripts/main.gd"})
+
+    def test_startup_marker_is_required(self):
+        self.assertFalse(GodotQA.clean_result(ProcessResult("succeeded", 0, b"Godot Engine", b"", 12, 0.1)))
