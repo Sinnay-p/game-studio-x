@@ -39,7 +39,8 @@ def _kill_group(process: subprocess.Popen) -> None:
 
 
 def run_trusted_process(argv: Sequence[str], cwd: Path, policy: ExecutionPolicy,
-                        *, cancel: Event | None = None) -> ProcessResult:
+                        *, cancel: Event | None = None,
+                        anthropic_api_key: str | None = None) -> ProcessResult:
     """Run a trusted explicit executable with wall-clock and combined output bounds.
 
     Uses a new POSIX session, an allowlisted environment and a temporary HOME.
@@ -48,6 +49,10 @@ def run_trusted_process(argv: Sequence[str], cwd: Path, policy: ExecutionPolicy,
     """
     if os.name != "posix":
         raise ValueError("POSIX process groups are required")
+    if anthropic_api_key is not None and (not isinstance(anthropic_api_key, str)
+            or not anthropic_api_key.strip() or len(anthropic_api_key) > 4096
+            or any(c in anthropic_api_key for c in ('\x00', '\r', '\n'))):
+        raise ValueError("Invalid explicitly supplied API credential")
     if type(policy) is not ExecutionPolicy:
         raise ValueError("Expected execution policy")
     if (isinstance(argv, (str, bytes)) or not argv
@@ -71,6 +76,8 @@ def run_trusted_process(argv: Sequence[str], cwd: Path, policy: ExecutionPolicy,
     with tempfile.TemporaryDirectory(prefix="studio-x-home-") as home:
         env = {"HOME": home, "PATH": os.defpath, "LANG": "C", "LC_ALL": "C",
                "TMPDIR": home}
+        if anthropic_api_key is not None:
+            env["ANTHROPIC_API_KEY"] = anthropic_api_key
         with subprocess.Popen(args, cwd=directory, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               start_new_session=True, close_fds=True) as process:
