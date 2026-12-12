@@ -45,6 +45,8 @@ def bind_workflow(graph, prompt, reference, prefix):
                 used.add(value)
         if node.get("class_type") == "SaveImage" and node["inputs"].get("filename_prefix") != prefix:
             raise ValueError("All SaveImage nodes must use the Studio prefix")
+    if reference is not None and "$STUDIO_REFERENCE" not in used:
+        raise ValueError("Reference sharing enabled but workflow has no reference placeholder")
     if not {"$STUDIO_PROMPT", "$STUDIO_PREFIX"}.issubset(used):
         raise ValueError("Workflow must contain prompt and output prefix placeholders")
     return bound
@@ -57,6 +59,9 @@ class ComfyAssets:
         if not workflow.is_file() or workflow.stat().st_size > 512000:
             raise ValueError("Provide a trusted API workflow JSON of at most 512 KB")
         self.graph = json.loads(workflow.read_text(encoding="utf-8"))
+        if type(reference_images) is not bool:
+            raise ValueError("Expected explicit boolean reference image policy")
+        bind_workflow(self.graph, "preflight", "reference.png" if reference_images else None, "studio-x/preflight/art")
         self.port = port
         self.timeout = timeout
         self.reference_images = reference_images
@@ -170,7 +175,10 @@ class ComfyAssets:
                         total += len(data)
                         if total > MAX_TOTAL:
                             raise ValueError("Generated images exceed total byte limit")
-                        name = f"art-{len(names) + 1:02d}.png"
+                        title = node.get("_meta", {}).get("title", "")
+                        match = re.fullmatch(r"Studio Asset: ([a-z0-9][a-z0-9_-]{0,40})", title) if isinstance(title, str) else None
+                        label = match.group(1) if match else "art"
+                        name = f"{label}-{len(names) + 1:02d}.png"
                         (media / name).write_bytes(data)
                         names.append(name)
                 artifacts += publish_media(media, output, names, "local_comfyui")
