@@ -51,7 +51,7 @@ def _regular(root: Path, relative: str) -> Path:
         current = current / part
         if current.is_symlink():
             raise ValueError("Linked artifacts are not supported")
-    if not current.is_file() or not stat.S_ISREG(current.stat().st_mode):
+    if not current.is_file() or not stat.S_ISREG(current.stat().st_mode) or current.stat().st_nlink != 1:
         raise ValueError("Missing or nonregular artifact: " + relative)
     return current
 
@@ -236,6 +236,19 @@ def main():
     design.add_argument("project_id")
     design.add_argument("run_id")
     claude_options(design)
+    def build_options(command):
+        claude_options(command)
+        command.add_argument("--godot-image", required=True, help="Trusted local Docker image ID, sha256:...")
+        command.add_argument("--docker-socket", type=Path, default=Path("/var/run/docker.sock"))
+        command.add_argument("--qa-timeout", type=int, default=180)
+
+    build = commands.add_parser("build", help="Run idea to local Godot source candidate")
+    intake_options(build)
+    build_options(build)
+    resume = commands.add_parser("continue-build", help="Continue a previous build from verified checkpoints")
+    resume.add_argument("project_id")
+    resume.add_argument("run_id")
+    build_options(resume)
     status = commands.add_parser("status")
     status.add_argument("project_id")
     status.add_argument("run_id")
@@ -247,17 +260,25 @@ def main():
     args = parser.parse_args()
     try:
         factory = Factory(WorkspaceStore(args.root))
-        if args.command in ("prepare", "design"):
+        if args.command in ("prepare", "design", "build", "continue-build"):
             import os
             import sys
             from studio_x.claude_factory import ClaudePlanner, prepare_planning
             planner = ClaudePlanner(args.claude, os.environ.get("ANTHROPIC_API_KEY", ""),
                                     args.budget_usd, args.timeout)
-            run_id = args.run_id if args.command == "design" else factory.plan(
+            full_build = args.command in ("build", "continue-build")
+            if full_build:
+                from studio_x.godot_factory import GodotQA, FactoryBuild
+                qa = GodotQA(args.godot_image, args.docker_socket, args.qa_timeout)
+                qa.preflight()
+                adapter = FactoryBuild(planner, qa)
+            run_id = args.run_id if args.command in ("design", "continue-build") else factory.plan(
                 args.project_id, args.idea if args.idea is not None else
                 args.idea_file.read_text(encoding="utf-8"), args.assets)["id"]
             print("Factory run: " + run_id, file=sys.stderr, flush=True)
-            result = {"run_id": run_id, **prepare_planning(factory, args.project_id, run_id, planner)}
+            state = (factory.run(args.project_id, run_id, adapter) if full_build else
+                     prepare_planning(factory, args.project_id, run_id, planner))
+            result = {"run_id": run_id, **state}
         elif args.command == "plan":
             idea = args.idea if args.idea is not None else args.idea_file.read_text(encoding="utf-8")
             result = factory.plan(args.project_id, idea, args.assets)
