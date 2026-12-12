@@ -71,3 +71,36 @@ class ClaudePlannerTests(unittest.TestCase):
         self.assertIn("Approved direction", prompt)
         self.assertIn("hero.png", prompt)
         self.assertTrue((self.output / "asset-plan.md").exists())
+
+    def test_planning_stops_at_vertical_slice_and_reopens(self):
+        from studio_x.autonomous import Factory
+        from studio_x.claude_factory import prepare_planning
+        from studio_x.workspaces import WorkspaceStore
+        store = WorkspaceStore(self.root / "private")
+        store.create_project("alpha", "Alpha", "godot")
+        factory = Factory(store)
+        plan = factory.plan("alpha", "Survive waves")
+        calls = []
+        def adapter(stage, request, output):
+            calls.append(stage)
+            (output / "evidence.md").write_text("fixture")
+            return {"status": "succeeded", "artifacts": ["evidence.md"]}
+        state = prepare_planning(factory, "alpha", plan["id"], adapter)
+        self.assertEqual(state["next_stage"], "vertical_slice")
+        self.assertEqual(calls, ["design", "asset_plan"])
+        self.assertFalse(state["game_verified"])
+        self.assertEqual(prepare_planning(Factory(store), "alpha", plan["id"], adapter), state)
+        self.assertEqual(len(calls), 2)
+
+    def test_explicit_credential_is_scoped_to_child(self):
+        import os
+        import sys
+        from studio_x.execution import ExecutionPolicy
+        from studio_x.process_runtime import run_trusted_process
+        with patch.dict(os.environ, {"ANTHROPIC_API_KEY": "ambient-key", "UNRELATED_TOKEN": "private"}):
+            code = "import os; print(os.getenv('ANTHROPIC_API_KEY')); print(os.getenv('UNRELATED_TOKEN'))"
+            argv = [sys.executable, "-I", "-c", code]
+            plain = run_trusted_process(argv, self.root, ExecutionPolicy())
+            scoped = run_trusted_process(argv, self.root, ExecutionPolicy(), anthropic_api_key="explicit-key")
+        self.assertEqual(plain.stdout, b"None\nNone\n")
+        self.assertEqual(scoped.stdout, b"explicit-key\nNone\n")
