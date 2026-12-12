@@ -215,12 +215,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
-    plan = commands.add_parser("plan")
-    plan.add_argument("project_id")
-    idea = plan.add_mutually_exclusive_group(required=True)
-    idea.add_argument("--idea")
-    idea.add_argument("--idea-file", type=Path)
-    plan.add_argument("--assets", type=Path)
+    def intake_options(command):
+        command.add_argument("project_id")
+        idea = command.add_mutually_exclusive_group(required=True)
+        idea.add_argument("--idea")
+        idea.add_argument("--idea-file", type=Path)
+        command.add_argument("--assets", type=Path)
+
+    def claude_options(command):
+        command.add_argument("--claude", type=Path, required=True)
+        command.add_argument("--budget-usd", type=float, required=True,
+                             help="Estimated API budget per planning stage, not a billing guarantee")
+        command.add_argument("--timeout", type=int, default=300)
+
+    intake_options(commands.add_parser("plan"))
+    prepare = commands.add_parser("prepare", help="Snapshot the inputs and run both Claude planning stages")
+    intake_options(prepare)
+    claude_options(prepare)
+    design = commands.add_parser("design", help="Resume Claude planning for an existing run")
+    design.add_argument("project_id")
+    design.add_argument("run_id")
+    claude_options(design)
     status = commands.add_parser("status")
     status.add_argument("project_id")
     status.add_argument("run_id")
@@ -232,7 +247,18 @@ def main():
     args = parser.parse_args()
     try:
         factory = Factory(WorkspaceStore(args.root))
-        if args.command == "plan":
+        if args.command in ("prepare", "design"):
+            import os
+            import sys
+            from studio_x.claude_factory import ClaudePlanner, prepare_planning
+            planner = ClaudePlanner(args.claude, os.environ.get("ANTHROPIC_API_KEY", ""),
+                                    args.budget_usd, args.timeout)
+            run_id = args.run_id if args.command == "design" else factory.plan(
+                args.project_id, args.idea if args.idea is not None else
+                args.idea_file.read_text(encoding="utf-8"), args.assets)["id"]
+            print("Factory run: " + run_id, file=sys.stderr, flush=True)
+            result = {"run_id": run_id, **prepare_planning(factory, args.project_id, run_id, planner)}
+        elif args.command == "plan":
             idea = args.idea if args.idea is not None else args.idea_file.read_text(encoding="utf-8")
             result = factory.plan(args.project_id, idea, args.assets)
         elif args.command == "status":
