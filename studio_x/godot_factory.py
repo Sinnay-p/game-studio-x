@@ -149,9 +149,9 @@ class GodotBuilder:
             try:
                 files = validate_bundle(text)
                 _check_collisions([*files, *assets])
-                if len(files) + len(assets) > MAX_FILES - 2 or (
+                if len(files) + len(assets) > MAX_FILES - 16 or (
                         sum(len(v.encode("utf-8")) for v in files.values()) +
-                        sum(p.stat().st_size for p in assets.values())) > MAX_BYTES - 2000000:
+                        sum(p.stat().st_size for p in assets.values())) > MAX_BYTES - 5 * 1024 * 1024:
                     raise ValueError("Combined game bundle exceeds artifact budget")
             except ValueError:
                 receipt["reason"] = "invalid_game_bundle"
@@ -357,7 +357,8 @@ def package_candidate(request, output):
         for name in sorted(names):
             zipped.write(_regular(game, name), name)
     _publish(output / "candidate.json", {"schema_version": 1, "kind": "local_godot_source_candidate",
-             "archive_sha256": _digest(archive), "startup_smoke_passed": True,
+             "archive_sha256": _digest(archive), "manifest_sha256": _digest(root / "manifest.json"),
+             "repaired": selection_path.exists(), "startup_smoke_passed": True,
              "gameplay_verified": False, "commercial_rights_verified": False, "publication_authorized": False})
     return {"status": "succeeded", "artifacts": ["game-candidate.zip", "candidate.json"]}
 
