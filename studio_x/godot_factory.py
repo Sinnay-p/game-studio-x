@@ -334,8 +334,21 @@ class GodotQA:
 def package_candidate(request, output):
     if "qa" not in request.get("prior_outputs", {}) or "vertical_slice" not in request.get("prior_outputs", {}):
         raise ValueError("Packaging requires successful QA")
+    qa_root = _directory(Path(request["prior_outputs"]["qa"]))
+    qa_path = qa_root / "qa.json"
+    selection_path = qa_root / "repair-selection.json"
+    if selection_path.exists() or selection_path.is_symlink():
+        selection = _read(selection_path)
+        if selection.get("kind") != "repaired_candidate":
+            raise ValueError("Invalid repair selection")
+        repaired = _directory(qa_root / "repaired")
+        qa_path = _directory(qa_root / "retest") / "qa.json"
+        if (_digest(_regular(repaired, "manifest.json")) != selection.get("manifest_sha256")
+                or _digest(_regular(qa_path.parent, "qa.json")) != selection.get("qa_sha256")):
+            raise ValueError("Repair selection does not match retest")
+        request = {**request, "prior_outputs": {**request["prior_outputs"], "vertical_slice": str(repaired)}}
     root, game, names = game_manifest(request)
-    qa = _read(_directory(Path(request["prior_outputs"]["qa"])) / "qa.json")
+    qa = _read(qa_path)
     if (qa.get("kind"), qa.get("status"), qa.get("manifest_sha256"), qa.get("container_removed")) != (
             "offline_startup_smoke", "succeeded", _digest(root / "manifest.json"), True):
         raise ValueError("QA does not cover this game source")
@@ -362,7 +375,49 @@ class FactoryBuild:
         if stage == "vertical_slice":
             return self.builder(stage, request, output)
         if stage == "qa":
-            return self.qa(stage, request, output)
+            return self.qa_with_repair(request, output)
         if stage == "package":
             return package_candidate(request, output)
         raise ValueError("Unsupported build stage")
+
+
+    def qa_with_repair(self, request, output):
+        first = self.qa("qa", request, output)
+        if first.get("status") != "failed":
+            return first
+        artifacts = list(first["artifacts"])
+        evidence = _read(output / "qa.json")
+        # Never retry missing infrastructure, timeouts, output overflow or unknown outcomes.
+        if (evidence.get("kind") != "offline_startup_smoke"
+                or evidence.get("container_removed") is not True
+                or evidence.get("process_status") not in ("failed", "succeeded")
+                or "engine.log" not in artifacts):
+            return first
+        log = _regular(output, "engine.log").read_bytes()[-48000:].decode("utf-8", errors="replace")
+        repaired = output / "repaired"
+        repaired.mkdir(mode=0o700)
+        try:
+            result = self.builder.repair(request, repaired, log)
+        except ValueError:
+            _publish(output / "repair-skipped.json", {"schema_version": 1,
+                     "reason": "repair_input_not_supported"})
+            return {"status": "failed", "artifacts": artifacts + ["repair-skipped.json"]}
+        artifacts += ["repaired/" + name for name in result["artifacts"]]
+        if result["status"] != "succeeded":
+            return {"status": "failed", "artifacts": artifacts}
+        retry = output / "retest"
+        retry.mkdir(mode=0o700)
+        repaired_request = {**request, "prior_outputs": {**request["prior_outputs"],
+                                                         "vertical_slice": str(repaired)}}
+        checked = self.qa("qa", repaired_request, retry)
+        artifacts += ["retest/" + name for name in checked["artifacts"]]
+        if checked["status"] != "succeeded":
+            return {"status": "failed", "artifacts": artifacts}
+        qa = _read(retry / "qa.json")
+        manifest_hash = _digest(_regular(repaired, "manifest.json"))
+        if (qa.get("kind"), qa.get("status"), qa.get("manifest_sha256"), qa.get("container_removed")) != (
+                "offline_startup_smoke", "succeeded", manifest_hash, True):
+            raise ValueError("Retest does not match repaired candidate")
+        _publish(output / "repair-selection.json", {"schema_version": 1, "kind": "repaired_candidate",
+                 "manifest_sha256": manifest_hash, "qa_sha256": _digest(_regular(retry, "qa.json"))})
+        return {"status": "succeeded", "artifacts": artifacts + ["repair-selection.json"]}
