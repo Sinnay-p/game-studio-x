@@ -42,12 +42,14 @@ class ComfyAssetsTests(unittest.TestCase):
             path.write_text(json.dumps(graph))
             (root / "asset-plan.md").write_text("Hero sprite")
             provider = ComfyAssets(path, timeout=10)
+            submitted = {}
             def call(method, route, **kwargs):
                 if route == "/prompt":
+                    submitted.update(json.loads(kwargs["body"]))
                     return {"prompt_id": "test-id"}
                 if route == "/history/test-id":
                     return {"test-id": {"status": {"completed": True, "status_str": "success"},
-                        "outputs": {"3": {"images": [{"filename": "hero.png", "subfolder": "studio-x/test", "type": "output"}]}}}}
+                        "outputs": {"3": {"images": [{"filename": "hero.png", "subfolder": submitted["prompt"]["3"]["inputs"]["filename_prefix"].rsplit("/", 1)[0], "type": "output"}]}}}}
                 self.assertTrue(route.startswith("/view?"))
                 return png()
             with patch.object(provider, "_call", side_effect=call):
