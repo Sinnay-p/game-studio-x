@@ -20,6 +20,8 @@ Studio X — local operator tools
   ./studio launch ID HANDOFF_ID    Launch the exact prepared UI session once
   ./studio resume ID               Continue Claude in that game's directory
   ./studio factory plan ID --idea TEXT [--assets DIR]
+  ./studio factory prepare ID --idea TEXT [--assets DIR] --claude /absolute/path --budget-usd USD
+  ./studio factory design ID RUN_ID --claude /absolute/path --budget-usd USD
   ./studio factory status ID RUN_ID
   ./studio factory run ID RUN_ID --adapter /absolute/trusted/executable
   ./studio test                    Run control-plane regression tests
