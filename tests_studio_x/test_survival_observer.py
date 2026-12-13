@@ -113,3 +113,21 @@ class SurvivalObserverTests(unittest.TestCase):
             self.assertTrue(evidence["container_removed"])
             self.assertFalse(evidence["gameplay_verified"])
             self.assertFalse((output / "qa.json").exists())
+
+    def test_invalid_seed_and_nonempty_output_do_not_start_container(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from studio_x.godot_factory import GodotQA
+
+        qa = GodotQA("sha256:" + "a" * 64)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(qa, "_docker") as docker:
+            output = Path(tmp)
+            for seed in (-1, 2**32, True, 4.5):
+                with self.subTest(seed=seed), self.assertRaises(ValueError):
+                    qa.observe_survival({}, output, seed=seed)
+            (output / "existing").write_text("preserve")
+            with self.assertRaises(ValueError):
+                qa.observe_survival({}, output)
+            self.assertEqual((output / "existing").read_text(), "preserve")
+            docker.assert_not_called()
