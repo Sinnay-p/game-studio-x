@@ -75,7 +75,7 @@ class SurvivalObserverTests(unittest.TestCase):
                 (game / name).write_bytes(content)
                 entries.append({"path": name, "bytes": len(content),
                                 "sha256": hashlib.sha256(content).hexdigest()})
-            _publish(candidate / "manifest.json", {"files": entries})
+            _publish(candidate / "manifest.json", {"schema_version": 1, "files": entries})
             output = root / "out"
             output.mkdir()
             request = {"prior_outputs": {"vertical_slice": str(candidate)}}
