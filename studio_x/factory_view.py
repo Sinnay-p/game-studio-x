@@ -51,7 +51,7 @@ def render_factory(app, project_id, run_id, base_css):
                        for run in panel.list_runs(project_id))
         history = rows or "<li>No builds yet. Start one from the brief above.</li>"
         body = heading + f"""
-        <p class="muted">Describe your game and add optional reference files. The factory works through five stages without manual prompts.</p>
+        <p class="muted">Experimental direct build: describe your game and add optional reference files. This path does not run the creative review or require concept approval. For the first playable, follow the <a href="https://github.com/Sinnay-p/game-studio-x/blob/main/docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff">guided creative workflow</a> until those actions are available here.</p>
         <section><h2>Start a build</h2><p>{e(panel.description)}</p>
         <form action="/factory/start" method="post" enctype="multipart/form-data">{app.hidden(project_id)}<input type="hidden" name="nonce" value="{e(panel.issue_nonce(project_id))}">
         <fieldset {"disabled" if disabled else ""} style="border:0;padding:0;margin:0;min-width:0">
@@ -88,7 +88,7 @@ def render_factory(app, project_id, run_id, base_css):
         <p class="muted">{e(run_id)}</p><div>{"".join(stages)}</div>
         <p id="factory-update-note" class="muted">Stages reflect recorded evidence. A running stage has no verified completion yet.</p>
         <div class="activity-controls"><button type="button" id="factory-toggle" hidden>Pause updates</button><a href="{e(refresh)}">Refresh status</a></div>
-        </section><section><h2>Result</h2><p id="factory-result-action">{download}</p>
+        </section><section><h2>Result &amp; next step</h2><p id="factory-result-action">{download}</p>
         <p>Source candidates are not exported executables. Startup QA does not prove gameplay, visual quality or commercial rights. Publication is not authorized.</p>
-        <p class="muted">If a build stops or its outcome is unknown, inspect its private evidence before attempting another build. No automatic replay.</p></section>"""
+        <p class="muted">If the build stops or its outcome is unknown, inspect its private evidence before attempting another build. No automatic replay. A verified source candidate still requires actual gameplay observation, visual review and desktop export.</p></section>"""
     return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Autonomous factory · Studio X</title><style>{base_css}{CSS}</style><script src="/assets/factory.js" defer></script></head><body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · autonomous opt-in</span></header><main>{body}</main></body></html>'
