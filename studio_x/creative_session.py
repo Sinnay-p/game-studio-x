@@ -196,30 +196,61 @@ def decide_creative(factory, project_id, run_id, *, expected_session_sha256,
         return creative_status(factory, project_id, run_id)
 
 
-def handoff_creative(factory, project_id, run_id, *, expected_session_sha256):
-    """Create an ordinary unstarted factory plan for the exact approved option.
+def _approved_handoff(factory, project_id, run_id, expected_session_sha256):
+    _, _, status = _load(factory, project_id, run_id)
+    if (status["phase"] != "approved"
+            or status["session_sha256"] != expected_session_sha256):
+        raise ValueError("Handoff requires the exact approved creative session")
+    folder, source = factory._plan(project_id, run_id)
+    selected = next(option for option in status["draft"]["options"]
+                    if option["id"] == status["selected_option"])
+    claim = _read(folder / "creative" / "claim.json")
+    _verify(claim)
+    brief = {"original_idea": source["idea"], "approved_concept": selected,
+             "creative_configuration": claim["configuration"],
+             "source_run_id": run_id, "source_session_sha256": expected_session_sha256}
+    idea = ("Prototype only the selected concept. Preserve its core mechanic and scope; "
+            "material creative changes require human approval.\n"
+            + json.dumps(brief, ensure_ascii=False, sort_keys=True))
+    return folder, source, idea
 
-    No provider, game execution, or production authorization is implied. Each
-    explicit handoff creates a new plan; existing plans are never rewritten.
+
+def _prepared_plan(factory, project_id, run_id, session_sha256, source, idea):
+    # A stable browser handoff identity prevents duplicate plans across form replay
+    # and server restart. Any existing partial/mismatched record fails closed.
+    build_id = _hash({"kind": "approved_browser_plan_v1", "project_id": project_id,
+                      "source_run_id": run_id, "session_sha256": session_sha256})[:32]
+    path = factory.workspaces._project(project_id) / "runs" / ("factory-" + build_id)
+    if not path.exists() and not path.is_symlink():
+        return build_id, None
+    _, plan = factory._plan(project_id, build_id)
+    if plan["idea"] != idea or plan["assets"] != source["assets"]:
+        raise ValueError("Prepared build plan does not match approved creative session")
+    return build_id, plan
+
+
+def prepared_creative_plan(factory, project_id, run_id, *, expected_session_sha256):
+    """Read the exact browser-prepared plan, if present, without creating it."""
+    _, source, idea = _approved_handoff(factory, project_id, run_id, expected_session_sha256)
+    return _prepared_plan(factory, project_id, run_id, expected_session_sha256, source, idea)[1]
+
+
+def handoff_creative(factory, project_id, run_id, *, expected_session_sha256,
+                     reuse_existing=False):
+    """Prepare a plan for the approved option; never authorize or execute production.
+
+    CLI handoffs still create a fresh plan by default. The browser uses a
+    stable identity and returns the same validated plan on repeat requests.
     """
     with interactive_session_lock(factory.workspaces, project_id):
-        _, _, status = _load(factory, project_id, run_id)
-        if (status["phase"] != "approved"
-                or status["session_sha256"] != expected_session_sha256):
-            raise ValueError("Handoff requires the exact approved creative session")
-        folder, source = factory._plan(project_id, run_id)
-        selected = next(option for option in status["draft"]["options"]
-                        if option["id"] == status["selected_option"])
-        claim = _read(folder / "creative" / "claim.json")
-        _verify(claim)
-        brief = {"original_idea": source["idea"], "approved_concept": selected,
-                 "creative_configuration": claim["configuration"],
-                 "source_run_id": run_id, "source_session_sha256": expected_session_sha256}
-        idea = ("Prototype only the selected concept. Preserve its core mechanic and scope; "
-                "material creative changes require human approval.\n"
-                + json.dumps(brief, ensure_ascii=False, sort_keys=True))
-        plan = factory.plan(project_id, idea, assets=folder / "references",
-                            expected_assets=source["assets"])
+        folder, source, idea = _approved_handoff(factory, project_id, run_id, expected_session_sha256)
+        build_id, plan = (None, None)
+        if reuse_existing:
+            build_id, plan = _prepared_plan(factory, project_id, run_id, expected_session_sha256,
+                                            source, idea)
+        if plan is None:
+            plan = factory.plan(project_id, idea, assets=folder / "references",
+                                expected_assets=source["assets"], run_id=build_id)
         return {"plan": plan, "source_session_sha256": expected_session_sha256,
                 "production_authorized": False, "publication_authorized": False}
 

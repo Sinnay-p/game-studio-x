@@ -3,8 +3,9 @@ from html import escape
 from urllib.parse import urlencode
 
 from studio_x.autonomous import Factory
-from studio_x.creative_session import creative_status, decide_creative
-from studio_x.factory_panel import list_factory_runs
+from studio_x.creative_session import (creative_status, decide_creative, handoff_creative,
+                                       prepared_creative_plan)
+from studio_x.factory_panel import factory_url, list_factory_runs
 
 
 def e(value):
@@ -30,6 +31,20 @@ def creative_decision(app, project_id, fields):
                         decision=fields["decision"], option_id=fields.get("option_id"))
     except (ValueError, OSError, KeyError, TypeError) as exc:
         raise ValueError("Decision not recorded. Refresh the session and check its current review and owner.") from exc
+    return creative_url(project_id, fields["run_id"])
+
+
+def creative_handoff(app, project_id, fields):
+    if set(fields) != {"project_id", "run_id", "session_sha256"}:
+        raise ValueError("Invalid creative handoff form")
+    if app.store.get_project(project_id)["engine"] != "godot":
+        raise ValueError("Creative sessions require a Godot project")
+    try:
+        handoff_creative(Factory(app.store), project_id, fields["run_id"],
+                         expected_session_sha256=fields["session_sha256"],
+                         reuse_existing=True)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise ValueError("Build plan not prepared. Refresh the approved session and inspect its reference inventory or existing plan.") from exc
     return creative_url(project_id, fields["run_id"])
 
 
@@ -109,7 +124,26 @@ def render_creative(app, project_id, run_id, css):
                      '<button name="decision" value="pivot" type="submit">Pivot to a new idea</button>'
                      '<button name="decision" value="stop" type="submit">Stop session</button></form></section>')
         elif phase == "approved":
-            body += '<section><h2>Next: prepare production</h2><p>Use the exact approved session digest to hand off to a new private factory plan. Production requires separate authorization.</p></section>'
+            body += '<section><h2>Next: prepare production</h2><p>Prepare a private factory plan from the exact selected concept and reference inventory. This does not start a build or spend money.</p>'
+            try:
+                prepared = prepared_creative_plan(factory, project_id, run_id,
+                                                   expected_session_sha256=status["session_sha256"])
+            except (ValueError, OSError, KeyError, TypeError):
+                body += '<p role="alert">Prepared plan unavailable or unsafe to read. Inspect the private workspace before continuing.</p>'
+            else:
+                if prepared is None:
+                    body += (f'<form method="post" action="/creative/handoff">{app.hidden(project_id)}'
+                             f'<input type="hidden" name="run_id" value="{e(run_id)}">'
+                             f'<input type="hidden" name="session_sha256" value="{e(status["session_sha256"])}">'
+                             '<button type="submit">Prepare build plan</button></form>')
+                else:
+                    body += f'<p class="status">Build plan prepared</p><p>Plan ID: <code id="prepared-build-id">{e(prepared["id"])}</code></p>'
+                    if app.factory_panel is not None:
+                        body += f'<p><a href="{e(factory_url(project_id, prepared["id"]))}">Open build plan</a></p>'
+                    else:
+                        body += '<p>Factory not enabled. Complete environment setup on the game page before production.</p>'
+                    body += '<p>Use the existing plan for separately authorized production. Browser build continuation is not yet available.</p>'
+            body += '</section>'
         elif phase == "reconciliation_required":
             body += '<p>Refresh after the running session finishes. If interrupted, inspect the local receipts and reconcile possible charges before starting another run. Do not retry automatically.</p>'
         if status.get("session_sha256"):
