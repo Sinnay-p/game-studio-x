@@ -134,3 +134,16 @@ The survival-v1 scene contract requires the entry scene `res://main.tscn`, Input
 The fixed observer is mounted read-only outside the project, uses a requested unsigned 32-bit seed, fixed 60 FPS and bounded phase windows (30/600/1800/600/1800/120 steps). The same offline Docker isolation inspection, cleanup, process timeout and output limits apply as in startup QA. Candidate bytes are verified after staging against the manifest; the receipt binds the manifest digest, harness digest, image ID and requested seed. The logs and observation receipt distinguish `trace_matches`, `trace_mismatch`, `instrumentation_missing` and `observation_failed`. A process that cannot be created, inspected or cleaned up fails with an exception rather than inventing a receipt.
 
 This is an advisory runtime-observation pilot, not an adversarial attestation: the game shares the engine process, can alter counters or forge output, and can override its RNG. A matching trace does **not** certify gameplay, deterministic replay, balance, visual quality or publication readiness. The public factory's default generation and packaging path does not require the pilot's scene contract. Validate the harness with a trusted, isolated Godot fixture (positive and negative input/state scenarios) before wiring it into automatic QA; the Python CI uses synthetic process output and a fake Docker transport, not real Godot execution.
+
+### Explicit engine fixture check
+
+The repository includes three independently authored, intentionally tiny public fixtures: a positive input-driven state loop, the same loop with movement disabled, and a project missing the required movement action. They do not emit observer success markers and are not a production game or evidence of game quality.
+
+With a trusted, already installed Godot 4 image and a non-root POSIX operator, run from the repository root:
+
+```sh
+uv run --locked python -m tests_live_studio_x.survival_fixture \
+  --godot-image "$GODOT_IMAGE_ID" --output /absolute/path/to/new-evidence-directory
+```
+
+The command preflights the local image (no pull), then runs the real controller through its existing inspected offline isolation boundary. Supply `--docker-socket` when needed. The output directory must not already exist. The suite retains each candidate manifest, raw logs and receipt, and returns nonzero if the positive trace does not match, if disabled movement does not produce a movement mismatch, or if missing input is not classified as missing instrumentation. Infrastructure exceptions fail the invocation and leave already written evidence intact. Run again only in a new directory. Regular CI tests fixture construction and result handling without launching Godot; running this explicit command is still required to prove compatibility with the chosen engine image. No private game, paid provider, credentials or automatic packaging is involved.
