@@ -91,7 +91,8 @@ class CommandCenter:
         configured = self.factory_setup
         if configured is None:
             rows = (
-                ("Claude Code & dedicated API key", "Not checked", "Install a trusted Claude CLI and configure the key in your local environment."),
+                ("Claude CLI on PATH", "Found" if shutil.which("claude") else "Missing", "Install or select a trusted Claude executable; no authentication check was made."),
+                ("Dedicated API key", "Present" if os.environ.get("ANTHROPIC_API_KEY", "").strip() else "Missing", "Configure the key in your local environment. Its value is never displayed."),
                 ("Provider budget", "Not configured", "Set an estimated per-call budget and a provider-side spending limit."),
                 ("Docker & Godot editor image", "Not checked", "Select a trusted local Godot image and a non-root Docker environment."),
             )
@@ -108,7 +109,7 @@ class CommandCenter:
         <p role="status"><strong>{_e(heading)}</strong></p><ul class="steps">{items}</ul>
         <details><summary>Setup and validation commands</summary>
         <p>Run from the control-plane checkout as a non-root operator. The trusted editor image must already exist locally. Do not enter credentials in the browser.</p>
-        <pre><code>docker image inspect --format '{{{{.Id}}}}' YOUR_TRUSTED_IMAGE
+        <pre><code>GODOT_IMAGE_ID=$(docker image inspect --format '{{{{.Id}}}}' YOUR_TRUSTED_IMAGE)
 uv run --locked python -m tests_live_studio_x.survival_fixture --godot-image "$GODOT_IMAGE_ID" --output /absolute/private/new-evidence-dir
 ./studio ui --factory-build --factory-godot-image "$GODOT_IMAGE_ID" --factory-budget-usd APPROVED_PER_CALL_USD</code></pre>
         <p>Set GODOT_IMAGE_ID to the inspected content ID. For Docker Desktop, use --docker-socket on the fixture command and --factory-docker-socket on the UI command if needed. Restart the UI after configuring the prerequisites.</p>
