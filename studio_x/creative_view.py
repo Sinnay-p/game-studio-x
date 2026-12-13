@@ -62,6 +62,21 @@ def creative_start(app, project_id, fields):
     return creative_url(project_id, fields["run_id"])
 
 
+def creative_production(app, project_id, fields):
+    required = {"project_id", "run_id", "session_sha256", "build_id",
+                "plan_sha256", "nonce", "confirm"}
+    if (set(fields) != required or fields["confirm"] != "yes"
+            or app.factory_panel is None):
+        raise ValueError("Explicit production authorization and configured factory required")
+    try:
+        app.factory_panel.start_approved(project_id, fields["run_id"],
+                                         fields["session_sha256"], fields["build_id"],
+                                         fields["plan_sha256"], fields["nonce"])
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise ValueError("Production not started. Refresh the approved plan, check setup and active sessions.") from exc
+    return factory_url(project_id, fields["build_id"])
+
+
 def creative_intake(app, project_id, idea, uploads):
     factory = Factory(app.store)
     with interactive_session_lock(app.store, project_id):
@@ -212,11 +227,33 @@ def render_creative(app, project_id, run_id, css):
                              '<button type="submit">Prepare build plan</button></form>')
                 else:
                     body += f'<p class="status">Build plan prepared</p><p>Plan ID: <code id="prepared-build-id">{e(prepared["id"])}</code></p>'
-                    if app.factory_panel is not None:
-                        body += f'<p><a href="{e(factory_url(project_id, prepared["id"]))}">Open build plan</a></p>'
+                    panel = app.factory_panel
+                    if panel is not None:
+                        body += f'<p><a href="{e(factory_url(project_id, prepared["id"]))}">Open build plan and progress</a></p>'
+                    if panel is None or panel.creative_planner is None:
+                        body += '<p>Complete factory setup and Godot fixture validation before authorizing production.</p>'
+                    elif not panel.approved_build_ready(project_id, prepared["id"]):
+                        body += '<p>Production already dispatched or the plan requires inspection. Open its progress and reconcile any interrupted outcome; no automatic replay.</p>'
+                    elif panel.busy:
+                        body += '<p>A local factory or creative worker is active. Refresh after it finishes.</p>'
                     else:
-                        body += '<p>Factory not enabled. Complete environment setup on the game page before production.</p>'
-                    body += '<p>Use the existing plan for separately authorized production. Browser build continuation is not yet available.</p>'
+                        digest = status["session_sha256"]
+                        nonce = panel.issue_nonce(("approved_production", project_id, run_id, digest,
+                                                  prepared["id"], prepared["sha256"]))
+                        body += (f'<h3>Authorize production</h3><p>{e(panel.description)}</p>'
+                                 '<p>Only the selected concept and exact prepared plan will be used. '
+                                 'Concept approval alone is not a production or budget grant. '
+                                 'Complete all applicable upstream approvals before proceeding.</p>'
+                                 f'<form method="post" action="/creative/production">{app.hidden(project_id)}'
+                                 f'<input type="hidden" name="run_id" value="{e(run_id)}">'
+                                 f'<input type="hidden" name="session_sha256" value="{e(digest)}">'
+                                 f'<input type="hidden" name="build_id" value="{e(prepared["id"])}">'
+                                 f'<input type="hidden" name="plan_sha256" value="{e(prepared["sha256"])}">'
+                                 f'<input type="hidden" name="nonce" value="{e(nonce)}">'
+                                 '<div class="field"><label class="creative-confirm"><input type="checkbox" name="confirm" value="yes" required> '
+                                 'I confirm required approvals and authorize this exact production plan, its reference usage '
+                                 'and configured provider budget. I do not authorize publication.</label></div>'
+                                 '<button type="submit">Start Production</button></form>')
             body += '</section>'
         elif phase == "reconciliation_required":
             if app.factory_panel is not None and app.factory_panel.creative_active(project_id, run_id):
