@@ -1,0 +1,196 @@
+"""Opt-in local factory execution; browser requests cannot configure executable paths."""
+from __future__ import annotations
+
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+import re
+import tempfile
+import threading
+from urllib.parse import urlencode
+
+from studio_x.autonomous import Factory, STAGES, _regular
+from studio_x.session import interactive_session_lock
+from studio_x.workspaces import _directory, _publish, _read, _run_id
+
+MAX_UPLOAD = 32 * 1024 * 1024
+MAX_BODY = MAX_UPLOAD + 128 * 1024
+MAX_FILE = 8 * 1024 * 1024
+MAX_FILES = 24
+MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".wav", ".ogg"}
+
+
+def validate_uploads(uploads):
+    if len(uploads) > MAX_FILES:
+        raise ValueError("Select at most 24 reference files.")
+    names = set()
+    total = 0
+    for name, data in uploads:
+        if (not isinstance(name, str) or not 1 <= len(name) <= 160
+                or name.startswith(".") or "/" in name or "\\" in name
+                or any(ord(c) < 32 or ord(c) == 127 for c in name)
+                or Path(name).suffix.lower() not in MEDIA or name.casefold() in names):
+            raise ValueError("Use distinct, flat PNG, JPEG, WebP, WAV or OGG filenames.")
+        if not isinstance(data, bytes) or not 0 < len(data) <= MAX_FILE:
+            raise ValueError("Each reference must be nonempty and at most 8 MiB.")
+        total += len(data)
+        names.add(name.casefold())
+        if total > MAX_UPLOAD:
+            raise ValueError("Combined reference files exceed 32 MiB.")
+
+
+def parse_intake(content_type, body):
+    """Parse bounded native multipart input; never use uploaded names as host paths."""
+    if (not isinstance(content_type, str) or len(content_type) > 512
+            or "\r" in content_type or "\n" in content_type or len(body) > MAX_BODY):
+        raise ValueError("Invalid upload request.")
+    try:
+        envelope = BytesParser(policy=policy.default).parsebytes(
+            ("Content-Type: " + content_type + "\r\nMIME-Version: 1.0\r\n\r\n").encode("ascii") + body)
+    except (UnicodeError, RecursionError) as exc:
+        raise ValueError("Invalid upload request.") from exc
+    if envelope.get_content_type() != "multipart/form-data" or not envelope.is_multipart() or envelope.defects:
+        raise ValueError("Expected a complete multipart form.")
+    fields, uploads = {}, []
+    parts = list(envelope.iter_parts())
+    if len(parts) > MAX_FILES + 6:
+        raise ValueError("Too many form parts.")
+    for part in parts:
+        if (part.is_multipart() or part.defects or part.get_content_disposition() != "form-data"
+                or part.get("Content-Transfer-Encoding") is not None):
+            raise ValueError("Invalid form part.")
+        key = part.get_param("name", header="content-disposition")
+        data = part.get_payload(decode=True)
+        if not isinstance(data, bytes):
+            raise ValueError("Invalid form content.")
+        if key == "assets":
+            name = part.get_filename()
+            if name == "" and not data:
+                continue
+            uploads.append((name, data))
+        elif key in ("csrf", "project_id", "idea", "confirm") and key not in fields and part.get_filename() is None:
+            if len(data) > 65536:
+                raise ValueError("Form field exceeds its limit.")
+            fields[key] = data.decode("utf-8")
+        else:
+            raise ValueError("Unexpected or duplicate form field.")
+    validate_uploads(uploads)
+    return fields, uploads
+
+
+def factory_url(project_id, run_id=None):
+    params = {"project": project_id}
+    if run_id is not None:
+        params["run"] = run_id
+    return "/factory?" + urlencode(params)
+
+
+class FactoryPanel:
+    """One local worker per server; durable factory receipts remain authoritative."""
+    def __init__(self, store, adapter, *, description):
+        self.factory = Factory(store)
+        self.store = store
+        self.adapter = adapter
+        self.description = description
+        self._guard = threading.Lock()
+        self._thread = None
+        self._active = None
+
+    @property
+    def busy(self):
+        with self._guard:
+            return self._active is not None
+
+    def start(self, project_id, idea, uploads):
+        validate_uploads(uploads)
+        with self._guard:
+            if self._active is not None:
+                raise ValueError("A factory build is already active. Open its run before starting another.")
+            lock = interactive_session_lock(self.store, project_id)
+            lock.__enter__()
+            try:
+                with tempfile.TemporaryDirectory(prefix="studio-x-upload-") as directory:
+                    root = Path(directory)
+                    for name, data in uploads:
+                        with (root / name).open("xb") as stream:
+                            stream.write(data)
+                    plan = self.factory.plan(project_id, idea, root)
+                run_id = plan["id"]
+                folder = self.factory._folder(project_id, run_id)
+                _publish(folder / "ui-dispatch.json", {"schema_version": 1, "kind": "local_browser"})
+                self._active = (project_id, run_id)
+                thread = threading.Thread(target=self._execute, args=(project_id, run_id, lock),
+                                          name="studio-x-factory", daemon=False)
+                self._thread = thread
+                thread.start()
+            except BaseException:
+                self._active = None
+                lock.__exit__(None, None, None)
+                raise
+            return run_id
+
+    def _execute(self, project_id, run_id, lock):
+        outcome = "worker_error"
+        try:
+            state = self.factory.run(project_id, run_id, self.adapter)
+            outcome = state["state"]
+        except Exception:
+            # Raw exception text may contain private inputs or provider credentials.
+            pass
+        finally:
+            try:
+                _publish(self.factory._folder(project_id, run_id) / "ui-outcome.json",
+                         {"schema_version": 1, "outcome": outcome})
+            finally:
+                lock.__exit__(None, None, None)
+                with self._guard:
+                    self._active = None
+
+    def join(self):
+        """Graceful server exit waits for the bounded in-flight worker."""
+        with self._guard:
+            thread = self._thread
+        if thread is not None:
+            thread.join()
+
+    def list_runs(self, project_id):
+        root = self.store._runs(project_id)
+        entries = []
+        for path in root.glob("factory-*"):
+            try:
+                run_id = _run_id(path.name.removeprefix("factory-"))
+                _directory(path)
+                plan = _read(path / "plan.json")
+                if plan.get("id") == run_id and plan.get("project_id") == project_id:
+                    entries.append((plan.get("created_at", ""), run_id))
+            except (OSError, ValueError):
+                continue
+        return [run for _, run in sorted(entries, reverse=True)[:30]]
+
+    def observe(self, project_id, run_id):
+        with self._guard:
+            active = self._active == (project_id, run_id)
+        state = self.factory.status(project_id, run_id)
+        folder = self.factory._folder(project_id, run_id)
+        outcome = folder / "ui-outcome.json"
+        value = _read(outcome).get("outcome") if outcome.exists() or outcome.is_symlink() else None
+        return {**state, "active": active, "worker_outcome": value}
+
+    def candidate(self, project_id, run_id):
+        state = self.factory.status(project_id, run_id)
+        if state["state"] != "adapter_stages_complete":
+            raise ValueError("No complete source candidate.")
+        phase = self.factory._folder(project_id, run_id) / "package"
+        receipt = _read(phase / "receipt.json")
+        names = {entry["path"] for entry in receipt["artifacts"]}
+        if not {"game-candidate.zip", "candidate.json"}.issubset(names):
+            raise ValueError("No registered source candidate.")
+        output = _directory(phase / "output")
+        record = _read(_regular(output, "candidate.json"))
+        if record.get("kind") != "local_godot_source_candidate" or record.get("startup_smoke_passed") is not True:
+            raise ValueError("No startup-tested source candidate.")
+        from studio_x.autonomous import _digest
+        archive = _regular(output, "game-candidate.zip")
+        if _digest(archive) != record.get("archive_sha256"):
+            raise ValueError("Source candidate integrity check failed.")
+        return archive
