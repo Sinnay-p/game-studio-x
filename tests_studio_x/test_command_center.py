@@ -219,7 +219,7 @@ class CommandCenterTest(unittest.TestCase):
     def test_creative_start_requires_authorization_and_reuses_single_worker(self):
         from unittest.mock import Mock
         from studio_x.autonomous import Factory
-        from studio_x.creative_session import creative_status
+        from studio_x.creative_session import creative_status, run_creative
         from studio_x.specialists import CreativeProfiles
         self.store.create_project("alpha", "Alpha", "godot")
         self.store.create_project("beta", "Beta", "godot")
@@ -233,7 +233,13 @@ class CommandCenterTest(unittest.TestCase):
             {"id": "b", "title": "Second", "concept": "Dodge", "tradeoffs": "Simple"}],
             "recommended": "a", "rationale": "Test the core loop"}
 
+        entered, release = threading.Event(), threading.Event()
+
         def complete(stage, prompt, **kwargs):
+            if stage == "creative_proposal":
+                entered.set()
+                if not release.wait(10):
+                    raise RuntimeError("Test did not release creative worker")
             _, profile = planner.specialists.context(stage)
             result = draft if stage == "creative_proposal" else {"findings": []}
             return json.dumps(result), {"stage": stage, "specialist": profile,
@@ -244,6 +250,7 @@ class CommandCenterTest(unittest.TestCase):
         app = self.server.app
         app.enable_factory(build, "Fixture build")
         self.addCleanup(app.factory_panel.join)
+        self.addCleanup(release.set)
         page_path = "/creative?project=alpha&run=" + plan["id"]
         fields = {"csrf": self.token(), "project_id": "alpha", "run_id": plan["id"],
                   "plan_sha256": plan["sha256"], "confirm": "yes"}
@@ -265,6 +272,15 @@ class CommandCenterTest(unittest.TestCase):
         status, headers, _ = self.request("POST", "/creative/start", fields)
         self.assertEqual(status, 303)
         self.assertEqual(headers["Location"], page_path)
+        try:
+            self.assertTrue(entered.wait(5))
+            self.assertIn("Creative worker active", self.request(path=page_path)[2])
+            with self.assertRaises(ValueError):
+                run_creative(factory, "alpha", plan["id"], {"engine": "godot"},
+                             planner, authorized=True)
+            self.assertEqual(self.request("POST", "/creative/start", fields)[0], 400)
+        finally:
+            release.set()
         app.factory_panel.join()
         self.assertEqual(creative_status(factory, "alpha", plan["id"])["phase"], "awaiting_decision")
         self.assertIn("Approve selected concept", self.request(path=page_path)[2])
