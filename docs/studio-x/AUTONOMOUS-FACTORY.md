@@ -111,3 +111,26 @@ Keep original upstream workflows unchanged. No private game data belongs in this
 `studio_x.gameplay_contract.assess_survival_trace(trace)` evaluates a strict version-1 trace for the initial side-view survival scenario. The input is a seed (unsigned 32-bit integer) and seven ordered samples: initial, movement, combat, progression, damage, defeat, restart. Each sample has a monotonically increasing tick, finite horizontal position and HP, integer wave and kill counts, and playing/defeated/victorious state. The evaluator checks baseline, movement, combat kills, wave advancement, damage while alive, defeat, reset to the initial state, and monotonic progression until restart. The exact thresholds and schema live in the module; they are first-game defaults, not universal gameplay quality criteria.
 
 A matching supplied trace is **not** verified gameplay. This slice deliberately has no engine execution or claim of real input observation. The next slice must collect actual samples through a controller-owned bounded Godot harness in the existing offline isolation boundary, bind the observations to the exact candidate and seed, and distinguish missing/incompatible instrumentation from genuine test failure. Generated scripts and their self-reported counters are untrusted; do not use model-authored success markers as certification. Existing game builds and packaging behavior are unchanged until the runtime gate is implemented and validated.
+
+## Survival observer pilot (F2)
+
+The controller exposes an explicit Python API, separate from the default factory smoke, repair and packaging stages. With an already installed trusted Godot image content ID, a non-root POSIX operator can select a manifest-bearing vertical slice directory (or explicitly select the repaired candidate directory) and a fresh private output directory:
+
+```python
+from pathlib import Path
+from studio_x.godot_factory import GodotQA
+
+qa = GodotQA(image_id)  # operator-selected trusted local sha256 image ID
+qa.preflight()
+receipt = qa.observe_survival(
+    {"prior_outputs": {"vertical_slice": str(candidate_dir)}},
+    Path(new_empty_private_output_dir),
+    seed=42,
+)
+```
+
+The survival-v1 scene contract requires the entry scene `res://main.tscn`, InputMap actions `move_right`, `attack` and `restart`, exactly one scene-owned Node2D in group `studio_x_player` with numeric `hp`, and integer `wave` / `kills` plus string `state` (playing, defeated or victorious) properties on the current scene. Keep the player observable through defeat. Restart may replace the scene. The controller reads the player's actual global position and these scene properties; it injects input events rather than calling game-authored movement, combat or restart methods.
+
+The fixed observer is mounted read-only outside the project, uses a requested unsigned 32-bit seed, fixed 60 FPS and bounded phase windows (30/600/1800/600/1800/120 steps). The same offline Docker isolation inspection, cleanup, process timeout and output limits apply as in startup QA. Candidate bytes are verified after staging against the manifest; the receipt binds the manifest digest, harness digest, image ID and requested seed. The logs and observation receipt distinguish `trace_matches`, `trace_mismatch`, `instrumentation_missing` and `observation_failed`. A process that cannot be created, inspected or cleaned up fails with an exception rather than inventing a receipt.
+
+This is an advisory runtime-observation pilot, not an adversarial attestation: the game shares the engine process, can alter counters or forge output, and can override its RNG. A matching trace does **not** certify gameplay, deterministic replay, balance, visual quality or publication readiness. The public factory's default generation and packaging path does not require the pilot's scene contract. Validate the harness with a trusted, isolated Godot fixture (positive and negative input/state scenarios) before wiring it into automatic QA; the Python CI uses synthetic process output and a fake Docker transport, not real Godot execution.
