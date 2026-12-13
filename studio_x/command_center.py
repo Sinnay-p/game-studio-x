@@ -21,7 +21,7 @@ from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
 from studio_x.factory_panel import FactoryPanel, MAX_BODY, factory_url, parse_intake
 from studio_x.factory_view import render_factory, state_label
-from studio_x.creative_view import creative_url, render_creative, creative_decision, creative_handoff
+from studio_x.creative_view import creative_url, render_creative, creative_decision, creative_handoff, creative_intake
 from studio_x.factory_client import FACTORY_SCRIPT
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
@@ -82,10 +82,23 @@ class CommandCenter:
         self.token = secrets.token_urlsafe(32)
         self.factory_panel = None
         self.factory_setup = None
+        self.creative_intake_nonces = {}
 
     def enable_factory(self, adapter, description):
         """Enable only with explicit local operator configuration."""
         self.factory_panel = FactoryPanel(self.store, adapter, description=description)
+
+    def issue_creative_nonce(self, project_id):
+        token = secrets.token_urlsafe(24)
+        self.creative_intake_nonces[token] = project_id
+        while len(self.creative_intake_nonces) > 64:
+            del self.creative_intake_nonces[next(iter(self.creative_intake_nonces))]
+        return token
+
+    def consume_creative_nonce(self, project_id, token):
+        if self.creative_intake_nonces.get(token) != project_id:
+            raise ValueError("Creative form expired or already used.")
+        del self.creative_intake_nonces[token]
 
     def render_readiness(self):
         """Show operator prerequisites without running providers or Docker from a GET."""
@@ -473,8 +486,9 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(400, "Factory evidence unavailable or unsafe to read.")
 
     def _start_factory(self):
+        creative = self.path == "/creative/intake"
         panel = self.app.factory_panel
-        if panel is None:
+        if not creative and panel is None:
             return self._error(404, "Autonomous factory is disabled.")
         if self.headers.get_content_type() != "multipart/form-data":
             return self._error(415, "Expected a local reference upload form.")
@@ -489,18 +503,23 @@ class _Handler(BaseHTTPRequestHandler):
             if not secrets.compare_digest(fields.pop("csrf", "").encode("utf-8"), self.app.token.encode("utf-8")):
                 return self._error(403, "Form expired. Reload the local page.")
             if set(fields) != {"project_id", "idea", "confirm", "nonce"} or fields["confirm"] != "yes":
-                return self._error(400, "Confirm model use and reference permission before starting.")
+                return self._error(400, "Confirm reference permission before saving." if creative else
+                                   "Confirm model use and reference permission before starting.")
             pid = _project_id(fields["project_id"])
+            if creative:
+                self.app.consume_creative_nonce(pid, fields["nonce"])
+                return self._send(303, location=creative_intake(self.app, pid, fields["idea"], uploads))
             panel.consume_nonce(pid, fields["nonce"])
             run = panel.start(pid, fields["idea"], uploads)
             return self._send(303, location=factory_url(pid, run))
         except (ValueError, OSError, UnicodeError):
-            return self._error(400, "Build not started. Check the game, upload limits and whether a session is active.")
+            return self._error(400, "Creative brief not saved. Check the game, upload limits and whether a session is active." if creative else
+                               "Build not started. Check the game, upload limits and whether a session is active.")
 
     def do_POST(self):
         if not self._host_allowed() or not self._origin_allowed():
             return self._error(403, "Cross-origin actions are not permitted.")
-        if self.path == "/factory/start":
+        if self.path in ("/factory/start", "/creative/intake"):
             return self._start_factory()
         if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide", "/creative/handoff"):
             return self._error(404, "Action not found.")
