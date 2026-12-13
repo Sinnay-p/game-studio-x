@@ -50,6 +50,56 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(headers["Referrer-Policy"], "same-origin")
         return re.search(r'name="csrf" value="([^"]+)"', body).group(1)
 
+    def test_autonomous_factory_is_opt_in_and_scoped(self):
+        from test_factory_panel import multipart
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.store.create_project("beta", "Beta", "godot")
+        status, _, _ = self.request(path="/factory?project=alpha")
+        self.assertEqual(status, 404)
+        def adapter(stage, request, output):
+            (output / "evidence.txt").write_text("fixture")
+            return {"status": "succeeded", "artifacts": ["evidence.txt"]}
+        self.server.app.enable_factory(adapter, "Fixture provider")
+        self.addCleanup(self.server.app.factory_panel.join)
+        _, _, page = self.request(path="/?project=alpha")
+        self.assertIn("Open autonomous factory", page)
+        status, _, page = self.request(path="/factory?project=alpha")
+        self.assertEqual(status, 200)
+        self.assertIn("Start autonomous build", page)
+        self.assertIn('enctype="multipart/form-data"', page)
+        nonce = re.search(r'name="nonce" value="([^"]+)"', page).group(1)
+        fields = {"csrf": self.token(), "nonce": nonce, "project_id": "alpha",
+                  "idea": "Survive waves", "confirm": "yes"}
+        kind, body = multipart(fields, [("hero.png", b"fixture")])
+        def submit(origin=None):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+            try:
+                headers = {"Content-Type": kind}
+                if origin:
+                    headers["Origin"] = origin
+                conn.request("POST", "/factory/start", body=body, headers=headers)
+                response = conn.getresponse()
+                result = response.status, response.getheader("Location")
+                response.read()
+                return result
+            finally:
+                conn.close()
+        self.assertEqual(submit("https://example.com")[0], 403)
+        status, destination = submit()
+        self.assertEqual(status, 303)
+        self.server.app.factory_panel.join()
+        run = destination.split("run=")[1]
+        status, _, page = self.request(path=destination)
+        self.assertEqual(status, 200)
+        self.assertIn("Pipeline stages complete", page)
+        self.assertNotIn("Download Godot source ZIP", page)
+        status, _, data = self.request(path="/api/factory?project=alpha&run=" + run)
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(data)["download_ready"])
+        self.assertEqual(self.request(path="/api/factory?project=beta&run=" + run)[0], 400)
+        self.assertEqual(submit()[0], 400)
+        self.assertEqual(len(self.server.app.factory_panel.list_runs("alpha")), 1)
+
     def test_create_provision_prepare_and_resume_original_skill(self):
         token = self.token()
         status, headers, _ = self.request("POST", "/create",
