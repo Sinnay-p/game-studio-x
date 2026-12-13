@@ -34,7 +34,7 @@ FACTORY_SCRIPT = r"""
       });
       finished = !data.active;
       if (finished) toggle.hidden = true;
-      note.textContent = data.active ? 'Stage activity observed in this server; completion awaits a receipt.' : 'No active worker observed. Recorded evidence only.';
+      note.textContent = data.active ? 'Stage activity observed in this server; completion awaits a receipt.' : 'No active worker observed. Recorded evidence only. Refresh status for current checkpoint guidance.';
       if (data.download_ready && !document.getElementById('factory-download')) {
         const a = document.createElement('a');
         a.id = 'factory-download';
