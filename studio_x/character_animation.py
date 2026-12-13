@@ -4,7 +4,6 @@ from __future__ import annotations
 import re
 import struct
 import zlib
-from pathlib import Path
 
 from studio_x.asset_factory import _name
 from studio_x.autonomous import _regular
@@ -15,10 +14,12 @@ MAX_CHARACTERS = 4
 MAX_CLIPS = 6
 MAX_FRAMES = 8
 MAX_DIM = 32
+MAX_PIXELS = 40000
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
 
 def identifier(value):
+    """Return a portable, Godot-safe character or clip identifier."""
     if not isinstance(value, str) or not IDENTIFIER.fullmatch(value):
         raise ValueError("Invalid character or animation name")
     return value
@@ -33,7 +34,7 @@ def _palette(value):
         raise ValueError("Invalid character palette")
     colors = {".": b"\0\0\0\0"}
     for key, color in value.items():
-        if not re.fullmatch(r"[a-zA-Z0-9]", key) or not isinstance(color, str) or not re.fullmatch(r"#[a-fA-F0-9]{6}", color):
+        if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9]", key) or not isinstance(color, str) or not re.fullmatch(r"#[a-fA-F0-9]{6}", color):
             raise ValueError("Invalid character palette color")
         colors[key] = bytes.fromhex(color[1:]) + b"\xff"
     return colors
@@ -106,6 +107,10 @@ def render_characters(characters, directory, *, reserved_names=()):
     if not isinstance(characters, list) or len(characters) > MAX_CHARACTERS:
         raise ValueError("Too many character specifications")
     rendered = [_render(item) for item in characters]
+    pixel_count = sum((entry["frame_size"][0] // SCALE) * (entry["frame_size"][1] // SCALE) *
+                      sum(len(clip["frames"]) for clip in entry["clips"]) for entry, _ in rendered)
+    if pixel_count > MAX_PIXELS:
+        raise ValueError("Total character pixel budget exceeded")
     names = [entry["sheet"] for entry, _ in rendered]
     if len(names) != len(set(names)) or set(names).intersection(reserved_names):
         raise ValueError("Duplicate character sheet or media name")
