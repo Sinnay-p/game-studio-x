@@ -23,6 +23,8 @@ from studio_x.factory_panel import FactoryPanel, MAX_BODY, factory_url, parse_in
 from studio_x.factory_view import render_factory, state_label
 from studio_x.creative_view import creative_url, render_creative, creative_decision, creative_handoff, creative_intake, creative_start, creative_production
 from studio_x.factory_client import FACTORY_SCRIPT
+from studio_x.execution_settings import (execution_settings, save_execution_settings,
+                                         TEST_DRIVE_BRIEF, TEST_DRIVE_ID, MODES)
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
 from studio_x.upstream import UpstreamProvisioner
@@ -175,6 +177,45 @@ class CommandCenter:
         <div class="layout"><aside><nav aria-label="Game projects"><h2>Games</h2><ul>{nav}</ul></nav>
         <h2>Create a game</h2>{self._create_form()}</aside><main>{message}{content}</main></div></body></html>"""
 
+    def _execution_settings(self, project_id):
+        settings = execution_settings(self.store, project_id)
+        options = "".join(f'<option value="{mode}"{" selected" if mode == settings["mode"] else ""}>{mode.title()}</option>'
+                          for mode in MODES)
+        repair = "".join(f'<option value="{value}"{" selected" if settings["repair"] == (value == "yes") else ""}>{label}</option>'
+                         for value, label in (("yes", "Allow one diagnosed startup repair"), ("no", "Stop on startup failure")))
+        body = (f'<section><h2>Execution settings</h2><form method="post" action="/execution/settings">{self.hidden(project_id)}'
+                f'<div class="field"><label for="execution-mode">Preferred workflow</label><select id="execution-mode" name="mode">{options}</select></div>'
+                f'<div class="field"><label for="execution-repair">Test drive repair</label><select id="execution-repair" name="repair">{repair}</select></div>'
+                '<button type="submit">Save settings</button></form>'
+                '<p>Manual: original interactive studio. Guided: creative review and explicit production approval. '
+                'Autonomous: fixed Survival Arena test drive, after explicit authorization. '
+                'Settings select the preferred workflow; they never grant spending or publication permission.</p>'
+                '<p>Gameplay observation required for test drive. Desktop executable export is not yet available. '
+                'Uncertain paid attempts are never replayed automatically.</p>')
+        if settings["mode"] == "manual":
+            body += '<p>Use Studio setup and the original interactive Claude session below.</p>'
+        elif settings["mode"] == "guided":
+            body += f'<p><a href="{_e(creative_url(project_id))}">Continue guided creative workflow</a></p>'
+        else:
+            body += f'<h3>Survival Arena</h3><p>{_e(TEST_DRIVE_BRIEF)}</p>'
+            panel = self.factory_panel
+            if panel is None or panel.creative_planner is None or panel.test_drive_adapter is None:
+                body += '<p>Test drive unavailable: complete local provider setup and the three Godot fixtures.</p>'
+            elif panel.busy:
+                body += '<p>A local worker is active. Refresh after it finishes.</p>'
+            else:
+                budget = panel.creative_planner.budget
+                nonce = panel.issue_nonce(("test_drive", project_id, settings["revision"], TEST_DRIVE_ID))
+                body += (f'<p>Uses the configured Claude provider and local pixel/audio generation; no reference uploads. '
+                         f'Estimated maximum six calls at ${budget:.2f} each (up to ${6*budget:.2f}, not a billing cap). '
+                         'The fixed brief replaces open-ended concept discovery; all applicable upstream approvals remain required.</p>'
+                         f'<form method="post" action="/execution/test-drive">{self.hidden(project_id)}'
+                         f'<input type="hidden" name="test_drive_nonce" value="{_e(nonce)}">'
+                         '<div class="field"><label><input type="checkbox" name="confirm" value="yes" required> '
+                         'I approve this exact preset, original temporary visuals, applicable upstream approvals and estimated provider budget. No publication.</label></div>'
+                         '<button type="submit">Start Autonomous Test Drive</button></form>')
+        return body + '</section>'
+
     def _project_page(self, project: dict, handoff_id: str | None) -> str:
         pid = project["id"]
         directory = self.store._project(pid)
@@ -190,7 +231,7 @@ class CommandCenter:
             title += f'<p><a href="{_e(creative_url(pid))}">Creative sessions</a></p>'
             if self.factory_panel is not None:
                 title += f'<p><a href="{_e(factory_url(pid))}">Open autonomous factory</a></p>'
-            title += self.render_readiness()
+            title += self._execution_settings(pid) + self.render_readiness()
         if not provisioned:
             claimed = (directory / "upstream.claim.json").exists()
             if claimed or any(source.iterdir()):
@@ -303,6 +344,16 @@ class CommandCenter:
 
     def mutate(self, route: str, fields: dict[str, str]) -> str:
         pid = _project_id(fields.get("project_id"))
+        if route == "/execution/settings":
+            if set(fields) != {"project_id", "mode", "repair"} or fields["repair"] not in ("yes", "no"):
+                raise ValueError("Invalid execution settings.")
+            save_execution_settings(self.store, pid, fields["mode"], fields["repair"] == "yes")
+            return _url(pid)
+        if route == "/execution/test-drive":
+            if (set(fields) != {"project_id", "test_drive_nonce", "confirm"}
+                    or fields["confirm"] != "yes" or self.factory_panel is None):
+                raise ValueError("Explicit test drive authorization and configured factory required.")
+            return factory_url(pid, self.factory_panel.start_test_drive(pid, fields["test_drive_nonce"]))
         if route == "/creative/decide":
             return creative_decision(self, pid, fields)
         if route == "/creative/start":
@@ -531,7 +582,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, "Cross-origin actions are not permitted.")
         if self.path in ("/factory/start", "/creative/intake"):
             return self._start_factory()
-        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide", "/creative/handoff", "/creative/start", "/creative/production"):
+        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide", "/creative/handoff", "/creative/start", "/creative/production", "/execution/settings", "/execution/test-drive"):
             return self._error(404, "Action not found.")
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
             return self._error(415, "Expected a local form submission.")
@@ -672,6 +723,9 @@ def main():
             server.app.enable_factory(adapter, description)
             if creative_planner is not None:
                 server.app.factory_panel.enable_creative(creative_planner, creative_config)
+                server.app.factory_panel.enable_test_drive(lambda repair: FactoryBuild(
+                    planner, qa, PixelAssets(planner), SpecialistReview(planner),
+                    survival_test_drive=True, allow_repair=repair))
         print(f"Studio X: http://127.0.0.1:{server.server_address[1]}", flush=True)
         try:
             server.serve_forever()
