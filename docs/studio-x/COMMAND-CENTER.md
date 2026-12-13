@@ -1,6 +1,6 @@
 # Command Center — local UI pilot
 
-The Command Center is an early M5 operator UI built on the M1–M3 APIs. It does not duplicate the original agent hierarchy. It creates private game workspaces, provisions the verified original studio, lists original skills, prepares a manual Claude Code launch command and shows how to continue a session. It does not launch Claude, monitor live sessions, run a playable game, deploy, or enable autonomous execution.
+The Command Center is an early M5 operator UI built on the M1–M3 APIs. It does not duplicate the original agent hierarchy. It creates private game workspaces, provisions the verified original studio, lists original skills, prepares a manual Claude Code launch command and shows how to continue a session. By default it does not launch Claude, run a playable game, deploy, or enable autonomous execution. The optional local factory workflow is described below.
 
 ## Start
 
@@ -14,7 +14,7 @@ export STUDIO_ROOT="$HOME/studio-x-private"
 
 Open http://127.0.0.1:8765 in a browser. Use Create a game, Provision original studio, then Prepare Claude session. Copy the generated terminal command and skill prompt; Claude Code must be installed and authenticated. After changing files, resume the existing game session instead of preparing a clean-snapshot handoff again. Keep the server running in its terminal; Ctrl+C stops it. Use `./studio ui --port 8766` if the default is occupied.
 
-The pilot is bound to loopback only, uses POST plus a per-process CSRF token for mutations, checks Host and Origin, escapes dynamic HTML and has no external assets or dependencies beyond the existing Python requirements. It is intended for a trusted local owner; it is not an authenticated multi-user server. Do not expose it through a proxy, tunnel or LAN. No automatic execution or credential entry is provided. Game data and prompts remain in the private workspace, not the public fork.
+The pilot is bound to loopback only, uses POST plus a per-process CSRF token for mutations, checks Host and Origin, escapes dynamic HTML and has no external assets or dependencies beyond the existing Python requirements. It is intended for a trusted local owner; it is not an authenticated multi-user server. Do not expose it through a proxy, tunnel or LAN. Automatic execution is disabled by default; credentials are never entered through the browser. Game data and prompts remain in the private workspace, not the public fork.
 
 The current tests exercise the real HTTP workflow and original framework provisioning. No browser-level visual or accessibility certification yet. Later work: live provider integration, execution monitoring/cancellation, approvals, builds, and full Command Center acceptance gates.
 
@@ -45,3 +45,20 @@ Reads at most the last 256 KiB, shows up to 40 recent text records and at most 4
 Select a record from Session history and copy the **Resume selected session** command. `./studio resume ID --handoff HANDOFF_ID` resolves the recorded session UUID within the owning project, then invokes Claude with `--resume` rather than `--continue`. It works after legitimate edits without re-provisioning. Only use it once a Claude session exists and its previous process has stopped; the viewer does not detect concurrent processes. Existing `./studio resume ID` still resumes the latest session in the game directory. Resuming remains interactive in your terminal, not browser-side input or approval handling, and resume outcomes are not recorded by Studio X.
 
 Studio X interactive launch commands now use an advisory per-game lock to reject concurrent cooperating launchers. Different games are independent. If a launch reports an existing interactive session, inspect the existing terminal rather than starting another. The lock is not an authoritative process monitor, and manually invoked Claude commands are outside its scope. See the run guide for crash and filesystem limitations.
+
+
+## Autonomous factory in the browser (experimental, opt-in)
+
+Start a local Command Center with an explicitly configured Godot image, Claude Code executable and estimated per-call budget. Set a dedicated ANTHROPIC_API_KEY in the local environment, not in the browser. The trusted Godot image must already exist locally; see [AUTONOMOUS-FACTORY.md](AUTONOMOUS-FACTORY.md) for engine requirements.
+
+```sh
+./studio ui --factory-build --factory-godot-image "$GODOT_IMAGE_ID" --factory-budget-usd 0.50
+```
+
+On macOS Docker Desktop, pass `--factory-docker-socket "$HOME/.docker/run/docker.sock"` if necessary. Optionally select `--factory-comfy-workflow ./art-workflow-api.json` and `--factory-reference-images` to replace the default low-fidelity pixel/audio provider with a separately configured local ComfyUI workflow. The default uses the four specialist role profiles, pixel sprites/audio, offline startup smoke QA and one bounded repair. Up to six Claude calls per build, with an estimated per-call budget, not an aggregate billing guarantee.
+
+Create a Godot game in the existing UI, then open **Open autonomous factory** (original studio provisioning is not required for this isolated source-candidate workflow). Enter an idea, optionally select up to 24 PNG/JPEG/WebP/WAV/OGG files, and explicitly confirm model use and reference permission. Files are limited to 8 MiB each and 32 MiB combined, with flat distinct names; browser uploads are copied into a private immutable reference snapshot. No arbitrary local filesystem path, credential, tool permission or executable can be supplied from the browser. The default planner receives the idea and metadata, not media pixels; the explicitly configured ComfyUI reference option can upload a PNG to the local service.
+
+Start returns a run page immediately after intake. One server worker at a time; per-game advisory locking is shared with cooperating CLI factory and interactive launchers. The progress page polls receipts every three seconds while visible; pause/resume and manual refresh are available. Active means a worker in this server, not a provider-side process guarantee. It shows verified completed stages and never promotes an interrupted claim to success. An inactive run remains in history (latest 30 per game). A verified source ZIP is downloadable only for its owning project, after receipt and archive integrity checks; source ZIP is not an executable and does not authorize publication. A worker failure or uncertain outcome requires inspection of the private evidence; the UI does not automatically retry, cancel, or resume. The existing CLI remains available for checkpoint continuation under its documented constraints. A graceful Ctrl+C waits for the bounded in-flight worker; abrupt termination can leave external work or ambiguous claims.
+
+The server keeps its loopback, Host/Origin checks, CSRF, CSP and no-store rules. A project-bound one-time form token rejects replayed start submissions. Local trusted-owner use only; no LAN, proxy or tunnel. No automatic browser uploads outside the explicit start action. No live model/engine integration or screenshot-based UI certification is claimed by this implementation.

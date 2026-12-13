@@ -314,8 +314,10 @@ def main():
                     if args.reference_images and "reference-images.json" not in names:
                         raise ValueError("Asset planning already completed without reference-image handoff; start a new build")
             print("Factory run: " + run_id, file=sys.stderr, flush=True)
-            state = (factory.run(args.project_id, run_id, adapter) if full_build else
-                     prepare_planning(factory, args.project_id, run_id, planner))
+            from studio_x.session import interactive_session_lock
+            with interactive_session_lock(factory.workspaces, args.project_id):
+                state = (factory.run(args.project_id, run_id, adapter) if full_build else
+                         prepare_planning(factory, args.project_id, run_id, planner))
             result = {"run_id": run_id, **state}
         elif args.command == "plan":
             idea = args.idea if args.idea is not None else args.idea_file.read_text(encoding="utf-8")
@@ -324,7 +326,9 @@ def main():
             result = factory.status(args.project_id, args.run_id)
         else:
             from studio_x.factory_adapter import TrustedAdapter
-            result = factory.run(args.project_id, args.run_id, TrustedAdapter(args.adapter, args.timeout))
+            from studio_x.session import interactive_session_lock
+            with interactive_session_lock(factory.workspaces, args.project_id):
+                result = factory.run(args.project_id, args.run_id, TrustedAdapter(args.adapter, args.timeout))
     except (ValueError, OSError) as exc:
         parser.exit(2, f"factory error: {exc}\n")
     print(json.dumps(result, indent=2))
