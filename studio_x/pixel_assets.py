@@ -120,6 +120,7 @@ class PixelAssets:
             "For animated 2D actors include up to 4 characters with name (lowercase letters/digits/underscores, starts with a letter), "
             "a shared palette as above, and clips (up to 6). Each clip has name, fps (integer 1-24), loop (boolean), "
             "and frames (1-8 pixel grids, each an array of equal-length row strings, 1-32 pixels per dimension). "
+            "Across all characters use at most 40000 unscaled frame pixels; prefer compact 16x16 grids with 2-4 frames. "
             "All clips of a character share identical frame dimensions, registration and palette. Include idle and "
             "at least one clip with genuinely different frames; add run, attack, hit, death or ultimate where appropriate. "
             "Keep idle/run looping and one-shot actions non-looping. Do not separately duplicate character sheets as static sprites. "
