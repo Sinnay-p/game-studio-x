@@ -42,3 +42,74 @@ class SurvivalObserverTests(unittest.TestCase):
         trace = sample_trace()
         trace["samples"].pop()
         self.assertEqual(assess_observer_output(observed(trace))["status"], "observation_failed")
+
+    def test_seed_duplicate_fields_and_instrumentation_are_distinct(self):
+        from studio_x.survival_observer import UNSUPPORTED_PREFIX
+        self.assertEqual(assess_observer_output(observed(), expected_seed=43)["reason"],
+                         "seed_mismatch")
+        raw = observed()
+        duplicate = raw.stdout.replace(b'"seed": 42', b'"seed": 42, "seed": 42')
+        self.assertEqual(assess_observer_output(
+            ProcessResult("succeeded", 0, duplicate, b"", len(duplicate), 0.1))["status"],
+            "observation_failed")
+        unsupported = b"Godot Engine\n" + UNSUPPORTED_PREFIX + b"missing_actions\n" + COMPLETE + b"\n"
+        self.assertEqual(assess_observer_output(
+            ProcessResult("succeeded", 0, unsupported, b"", len(unsupported), 0.1))["status"],
+            "instrumentation_missing")
+
+    def test_observer_uses_offline_runner_and_binds_candidate_and_seed(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from studio_x.godot_factory import GodotQA, SURVIVAL_SMOKE
+        from studio_x.workspaces import _publish
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            candidate = root / "candidate"
+            game = candidate / "game"
+            game.mkdir(parents=True)
+            entries = []
+            for name, content in (("project.godot", b"fixture"), ("main.tscn", b"fixture scene")):
+                (game / name).write_bytes(content)
+                entries.append({"path": name, "bytes": len(content),
+                                "sha256": hashlib.sha256(content).hexdigest()})
+            _publish(candidate / "manifest.json", {"files": entries})
+            output = root / "out"
+            output.mkdir()
+            request = {"prior_outputs": {"vertical_slice": str(candidate)}}
+            qa = GodotQA("sha256:" + "a" * 64)
+            calls = []
+
+            def docker(args, cwd, policy=None):
+                calls.append(args)
+                if args[0] == "create":
+                    mount_arg = args[args.index("--mount") + 1]
+                    mount = Path(mount_arg.split(",")[1].removeprefix("src="))
+                    self.assertEqual((mount / "game/main.tscn").read_bytes(), b"fixture scene")
+                    self.assertEqual((mount / "seed.txt").read_text(), "42")
+                    self.assertIn(b"Input.parse_input_event", (mount / "observer.gd").read_bytes())
+                    self.assertIn("--network=none", args)
+                    self.assertIn("--read-only", args)
+                    self.assertIn("--pull=never", args)
+                    self.assertEqual(args[-1], SURVIVAL_SMOKE)
+                elif args[0] == "start":
+                    return observed()
+                return ProcessResult("succeeded", 0, b"", b"", 0, 0.1)
+
+            with patch("studio_x.godot_factory.os.getuid", return_value=1000), \
+                    patch.object(qa, "_docker", side_effect=docker), \
+                    patch.object(qa, "_inspect") as inspect:
+                receipt = qa.observe_survival(request, output, seed=42)
+                self.assertEqual(inspect.call_args.kwargs["command"], SURVIVAL_SMOKE)
+            self.assertEqual([a[0] for a in calls], ["create", "inspect", "start", "rm"])
+            self.assertEqual(receipt["status"], "trace_matches")
+            evidence = json.loads((output / "gameplay-observation.json").read_text())
+            self.assertEqual(evidence["manifest_sha256"],
+                             hashlib.sha256((candidate / "manifest.json").read_bytes()).hexdigest())
+            self.assertEqual(evidence["requested_seed"], 42)
+            self.assertEqual(evidence["image_id"], qa.image_id)
+            self.assertTrue(evidence["container_removed"])
+            self.assertFalse(evidence["gameplay_verified"])
+            self.assertFalse((output / "qa.json").exists())
