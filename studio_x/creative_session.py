@@ -137,43 +137,61 @@ class _RecordingPlanner:
         return text, receipt
 
 
-def run_creative(factory, project_id, run_id, config, planner, *, authorized=False):
-    """Run at most four explicitly authorized calls; stop for a human decision."""
+def _claim_creative(factory, project_id, run_id, config, planner, *, authorized=False,
+                    expected_plan_sha256=None):
+    """Claim exactly once while the caller owns the project lock."""
     if authorized is not True:
         raise ValueError("Explicit creative provider authorization required")
     budget = planner.budget
     if type(budget) not in (int, float) or not math.isfinite(budget) or not 0.01 <= budget <= 10:
         raise ValueError("Invalid per-call estimated budget")
+    folder, plan = factory._plan(project_id, run_id)
+    if expected_plan_sha256 is not None and plan["sha256"] != expected_plan_sha256:
+        raise ValueError("Creative plan changed")
+    dispatch = folder / "ui-dispatch.json"
+    if (factory.status(project_id, run_id)["state"] != "planned"
+            or dispatch.exists() or dispatch.is_symlink()):
+        raise ValueError("Creative run requires an unstarted factory plan")
+    snapshot = _snapshot(plan, config)
+    state = start_creative_session(snapshot)
+    path = folder / "creative"
+    # Existing immutable claim (complete or interrupted) is never replayed.
+    if path.exists() or path.is_symlink():
+        raise ValueError("Creative session already exists; inspect and reconcile")
+    path.mkdir(mode=0o700)
+    _record(path / "claim.json", {"plan_sha256": plan["sha256"],
+                                  "configuration": config, "estimated_budget_usd": budget,
+                                  "maximum_calls": _MAX_CALLS})
+    return path, snapshot, state
+
+
+def _execute_claimed_creative(factory, project_id, run_id, planner, claim):
+    """Execute the fresh claim once; never reconstruct it for automatic replay."""
+    path, snapshot, state = claim
+    draft = None
+    for index in range(_MAX_CALLS):
+        phase = session_status(state)["phase"]
+        if phase not in _ACTIONS:
+            break
+        recording = _RecordingPlanner(planner, path, index, state)
+        if phase == "proposal_required":
+            result = propose(state, snapshot, recording, authorized=True)
+        elif phase == "review_required":
+            result = review(state, snapshot, draft, recording, authorized=True)
+        else:
+            result = revise(state, snapshot, draft, recording, authorized=True)
+        _record(path / f"step-{index}.json", {"result": result})
+        state = result["state"]
+        draft = result.get("draft", draft)
+    return creative_status(factory, project_id, run_id)
+
+
+def run_creative(factory, project_id, run_id, config, planner, *, authorized=False):
+    """Run at most four explicitly authorized calls; stop for a human decision."""
     with interactive_session_lock(factory.workspaces, project_id):
-        folder, plan = factory._plan(project_id, run_id)
-        if factory.status(project_id, run_id)["state"] != "planned":
-            raise ValueError("Creative run requires an unstarted factory plan")
-        snapshot = _snapshot(plan, config)
-        state = start_creative_session(snapshot)
-        path = folder / "creative"
-        # Existing immutable claim (complete or interrupted) is never replayed.
-        if path.exists() or path.is_symlink():
-            raise ValueError("Creative session already exists; inspect and reconcile")
-        path.mkdir(mode=0o700)
-        _record(path / "claim.json", {"plan_sha256": plan["sha256"],
-                                      "configuration": config, "estimated_budget_usd": budget,
-                                      "maximum_calls": _MAX_CALLS})
-        draft = None
-        for index in range(_MAX_CALLS):
-            phase = session_status(state)["phase"]
-            if phase not in _ACTIONS:
-                break
-            recording = _RecordingPlanner(planner, path, index, state)
-            if phase == "proposal_required":
-                result = propose(state, snapshot, recording, authorized=True)
-            elif phase == "review_required":
-                result = review(state, snapshot, draft, recording, authorized=True)
-            else:
-                result = revise(state, snapshot, draft, recording, authorized=True)
-            _record(path / f"step-{index}.json", {"result": result})
-            state = result["state"]
-            draft = result.get("draft", draft)
-        return creative_status(factory, project_id, run_id)
+        claim = _claim_creative(factory, project_id, run_id, config, planner,
+                                authorized=authorized)
+        return _execute_claimed_creative(factory, project_id, run_id, planner, claim)
 
 
 def decide_creative(factory, project_id, run_id, *, expected_session_sha256,
