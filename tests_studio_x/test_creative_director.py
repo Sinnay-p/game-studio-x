@@ -163,3 +163,37 @@ class CreativeReviewTests(unittest.TestCase):
         revised = revise(reviewed["state"], INPUTS, proposed["draft"],
                          self.planner, authorized=True)
         self.assertEqual(session_status(revised["state"])["phase"], "review_required")
+
+
+    def test_invalid_unicode_finding_is_rejected_before_advancing(self):
+        self.response("creative_review", {"findings": [
+            {"id": "scope", "blocking": True, "evidence": "\ud800"}]})
+        with self.assertRaises(ValueError):
+            review(self.proposal["state"], INPUTS, DRAFT,
+                   self.planner, authorized=True)
+        self.assertEqual(session_status(self.proposal["state"])["phase"], "review_required")
+
+    def test_oversized_snapshot_is_rejected_before_any_provider_call(self):
+        self.planner.complete.reset_mock()
+        with self.assertRaises(ValueError):
+            start_creative_session({**INPUTS, "idea": "x" * 63000})
+        self.planner.complete.assert_not_called()
+
+    def test_large_accepted_components_fit_combined_revision_prompt(self):
+        snapshot = {**INPUTS, "idea": "x" * 30000}
+        draft = {**DRAFT, "rationale": "y" * 22500}
+        findings = [{"id": "scope", "blocking": True, "evidence": "z" * 22500}]
+        self.response("creative_proposal", draft)
+        proposed = propose(start_creative_session(snapshot), snapshot,
+                           self.planner, authorized=True)
+        self.response("creative_review", {"findings": findings})
+        reviewed = review(proposed["state"], snapshot, draft,
+                          self.planner, authorized=True)
+        self.response("creative_revision", DRAFT)
+        revised = revise(reviewed["state"], snapshot, draft, self.planner,
+                         authorized=True)
+        stage, prompt = self.planner.complete.call_args.args
+        self.assertEqual(stage, "creative_revision")
+        # Reserve the maximum specialist guidance and framing overhead.
+        self.assertLessEqual(len(prompt.encode("utf-8")) + 17000, 100000)
+        self.assertEqual(session_status(revised["state"])["phase"], "review_required")
