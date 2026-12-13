@@ -1,5 +1,7 @@
 # Game Studio X roadmap
 
+**Current delivery priority:** [First Game Production — focused roadmap and progress implementation protocol](FIRST-GAME-ROADMAP.md). Use its G0–G8 dependency order for near-term implementation. The milestones below describe the broader architecture and are not all prerequisites for the first playable. Reconcile live state and open PRs before selecting work.
+
 Status: incremental delivery. See [current implementation state and handoff](../../state.md) for verified milestones, active PRs, next tasks and outstanding gates. Upstream Claude Code Game Studios remains the game-development intelligence layer; Studio X adds a local-first, multi-project production control plane. No claim of autonomous production until real runs and evidence demonstrate it.
 
 ## Architecture and constraints
