@@ -1,6 +1,6 @@
 # Game Studio X roadmap
 
-Status: proposed, incremental delivery. Upstream Claude Code Game Studios remains the game-development intelligence layer; Studio X adds a local-first, multi-project production control plane. No claim of autonomous production until real runs and evidence demonstrate it.
+Status: incremental delivery. See [current implementation state and handoff](../../state.md) for verified milestones, active PRs, next tasks and outstanding gates. Upstream Claude Code Game Studios remains the game-development intelligence layer; Studio X adds a local-first, multi-project production control plane. No claim of autonomous production until real runs and evidence demonstrate it.
 
 ## Architecture and constraints
 
