@@ -8,14 +8,14 @@ FACTORY_SCRIPT = r"""
   const status = document.getElementById('factory-status');
   const note = document.getElementById('factory-update-note');
   const stages = ['design', 'asset_plan', 'vertical_slice', 'qa', 'package'];
-  let paused = false, timer = null, pending = false;
+  let paused = false, timer = null, pending = false, finished = false;
   toggle.hidden = false;
   function schedule() {
     clearTimeout(timer);
-    if (!paused && !document.hidden) timer = setTimeout(poll, 3000);
+    if (!finished && !paused && !document.hidden) timer = setTimeout(poll, 3000);
   }
   async function poll() {
-    if (paused || document.hidden || pending) return;
+    if (finished || paused || document.hidden || pending) return;
     pending = true;
     try {
       const response = await fetch(panel.dataset.url, {cache: 'no-store', credentials: 'same-origin'});
@@ -32,6 +32,8 @@ FACTORY_SCRIPT = r"""
         }
         document.getElementById('factory-stage-' + stage).textContent = label;
       });
+      finished = !data.active;
+      if (finished) toggle.hidden = true;
       note.textContent = data.active ? 'Stage activity observed in this server; completion awaits a receipt.' : 'No active worker observed. Recorded evidence only.';
       if (data.download_ready && !document.getElementById('factory-download')) {
         const a = document.createElement('a');
