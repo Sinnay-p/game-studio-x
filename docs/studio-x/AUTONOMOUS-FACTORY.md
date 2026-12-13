@@ -104,3 +104,10 @@ This is low-fidelity model-guided pixel animation, not automatic animation of su
 4. Command Center one-brief intake and live status, then local candidate export. Human playtest and separate publication authorization.
 
 Keep original upstream workflows unchanged. No private game data belongs in this public repo.
+
+
+## Survival gameplay validation contract (first slice)
+
+`studio_x.gameplay_contract.assess_survival_trace(trace)` evaluates a strict version-1 trace for the initial side-view survival scenario. The input is a seed (unsigned 32-bit integer) and seven ordered samples: initial, movement, combat, progression, damage, defeat, restart. Each sample has a monotonically increasing tick, finite horizontal position and HP, integer wave and kill counts, and playing/defeated/victorious state. The evaluator checks baseline, movement, combat kills, wave advancement, damage while alive, defeat, reset to the initial state, and monotonic progression until restart. The exact thresholds and schema live in the module; they are first-game defaults, not universal gameplay quality criteria.
+
+A matching supplied trace is **not** verified gameplay. This slice deliberately has no engine execution or claim of real input observation. The next slice must collect actual samples through a controller-owned bounded Godot harness in the existing offline isolation boundary, bind the observations to the exact candidate and seed, and distinguish missing/incompatible instrumentation from genuine test failure. Generated scripts and their self-reported counters are untrusted; do not use model-authored success markers as certification. Existing game builds and packaging behavior are unchanged until the runtime gate is implemented and validated.
