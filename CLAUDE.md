@@ -5,7 +5,7 @@ Each agent owns a specific domain, enforcing separation of concerns and quality.
 
 ## Studio X control-plane continuation
 
-For tasks explicitly concerning the additive Studio X factory or its first playable UAT, read [AGENTS.md](AGENTS.md), [state.md](state.md), the [first-game roadmap](docs/studio-x/FIRST-GAME-ROADMAP.md) and [UAT runbook](docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff). These are continuation instructions, not new permissions. The original collaboration protocol, project settings, hooks and required human approvals below remain in force.
+For tasks explicitly concerning the additive Studio X factory or its first playable UAT, read [AGENTS.md](AGENTS.md), [state.md](state.md), the [first-game roadmap](docs/studio-x/FIRST-GAME-ROADMAP.md) and [UAT runbook](docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff). Keep affected functionality, operator commands and instructions synchronized in the same PR, as required by the Studio X Definition of Done in AGENTS.md. These are continuation instructions, not new permissions. The original collaboration protocol, project settings, hooks and required human approvals below remain in force.
 
 ## Technology Stack
 
