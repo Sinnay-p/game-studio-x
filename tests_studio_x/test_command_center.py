@@ -66,6 +66,8 @@ class CommandCenterTest(unittest.TestCase):
                 observed.append((stage, request["plan"]["idea"]))
                 (output / "evidence.txt").write_text("fixture")
                 return {"status": "succeeded", "artifacts": ["evidence.txt"]}
+            adapter.survival_test_drive = True
+            adapter.allow_repair = allow_repair
             return adapter
 
         app.enable_factory(Mock(), "Configured fixture")
