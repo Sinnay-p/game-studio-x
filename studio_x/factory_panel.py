@@ -341,8 +341,18 @@ class FactoryPanel:
         dispatch = folder / "ui-dispatch.json"
         recorded = dispatch.exists() or dispatch.is_symlink()
         kind = _read(dispatch).get("kind") if recorded else None
+        test_drive = kind == "autonomous_test_drive"
+        observation = None
+        if test_drive and ("qa" in state["completed"] or
+                           state["state"] == "failed" and state["next_stage"] == "qa"):
+            phase = folder / "qa"
+            receipt = _read(phase / "receipt.json")
+            if "survival/gameplay-observation.json" in {item["path"] for item in receipt["artifacts"]}:
+                record = _read(_regular(_directory(phase / "output"), "survival/gameplay-observation.json"))
+                observation = {"status": record.get("status"), "qa_gate_passed": "qa" in state["completed"]}
         return {**state, "active": active, "worker_outcome": value,
-                "dispatch_recorded": recorded, "test_drive": kind == "autonomous_test_drive"}
+                "dispatch_recorded": recorded, "test_drive": test_drive,
+                "survival_observation": observation}
 
     def candidate(self, project_id, run_id):
         state = self.factory.status(project_id, run_id)
@@ -357,6 +367,14 @@ class FactoryPanel:
         record = _read(_regular(output, "candidate.json"))
         if record.get("kind") != "local_godot_source_candidate" or record.get("startup_smoke_passed") is not True:
             raise ValueError("No startup-tested source candidate.")
+        observed = self.observe(project_id, run_id)
+        if observed["test_drive"]:
+            if observed["survival_observation"] != {"status": "trace_matches", "qa_gate_passed": True}:
+                raise ValueError("Test drive survival observation not verified.")
+            observation = _read(_regular(self.factory._folder(project_id, run_id) / "qa" / "output",
+                                         "survival/gameplay-observation.json"))
+            if observation.get("manifest_sha256") != record.get("manifest_sha256"):
+                raise ValueError("Test drive observation does not match packaged candidate.")
         from studio_x.autonomous import _digest
         archive = _regular(output, "game-candidate.zip")
         if _digest(archive) != record.get("archive_sha256"):
