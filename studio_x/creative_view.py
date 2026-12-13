@@ -50,6 +50,18 @@ def creative_handoff(app, project_id, fields):
     return creative_url(project_id, fields["run_id"])
 
 
+def creative_start(app, project_id, fields):
+    if (set(fields) != {"project_id", "run_id", "plan_sha256", "nonce", "confirm"}
+            or fields["confirm"] != "yes" or app.factory_panel is None):
+        raise ValueError("Explicit creative authorization and configured provider required")
+    try:
+        app.factory_panel.start_creative(project_id, fields["run_id"],
+                                         fields["plan_sha256"], fields["nonce"])
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise ValueError("Creative session not started. Refresh the brief, check setup and active sessions.") from exc
+    return creative_url(project_id, fields["run_id"])
+
+
 def creative_intake(app, project_id, idea, uploads):
     factory = Factory(app.store)
     with interactive_session_lock(app.store, project_id):
@@ -114,9 +126,29 @@ def render_creative(app, project_id, run_id, css):
                          'starting a creative session for this plan.</p></section>')
             else:
                 body += ('<section><h2>Next: creative direction</h2><p>No provider calls have been made '
-                         'for this creative session. Complete the Godot fixture validation and authorize '
-                         'the creative provider using the runbook. Use this exact plan ID:</p>'
-                         f'<pre><code>{e(run_id)}</code></pre></section>')
+                         'for this creative session.</p>')
+                panel = app.factory_panel
+                if panel is None or panel.creative_planner is None:
+                    body += ('<p>Complete Godot fixture validation and configure creative execution at startup '
+                             'using --creative-config and --creative-fixture-output. Use the runbook.</p>')
+                elif panel.busy:
+                    body += '<p>A local factory or creative worker is active. Refresh after it finishes.</p>'
+                else:
+                    budget = panel.creative_planner.budget
+                    nonce = panel.issue_nonce((project_id, run_id, plan["sha256"]))
+                    body += (f'<p>Estimated per-call budget: ${budget:.2f}; maximum four calls '
+                             f'(up to ${4 * budget:.2f} estimated total, not a hard billing cap). '
+                             'Set a provider-side spending limit. The idea, reference metadata (not image bytes) '
+                             'and effective configuration will be sent to Claude.</p>'
+                             f'<details><summary>Effective creative configuration</summary><pre>{e(panel.creative_config)}</pre></details>'
+                             f'<form method="post" action="/creative/start">{app.hidden(project_id)}'
+                             f'<input type="hidden" name="run_id" value="{e(run_id)}">'
+                             f'<input type="hidden" name="plan_sha256" value="{e(plan["sha256"])}">'
+                             f'<input type="hidden" name="nonce" value="{e(nonce)}">'
+                             '<div class="field"><label class="creative-confirm"><input type="checkbox" name="confirm" value="yes" required> '
+                             'I authorize this creative session, its inputs and estimated budget. No production authorization.</label></div>'
+                             '<button type="submit">Start Creative Session</button></form>')
+                body += f'<pre><code>{e(run_id)}</code></pre></section>'
         if status["draft"] is not None:
             draft = status["draft"]
             body += '<section><h2>Game concepts</h2>'
@@ -187,7 +219,10 @@ def render_creative(app, project_id, run_id, css):
                     body += '<p>Use the existing plan for separately authorized production. Browser build continuation is not yet available.</p>'
             body += '</section>'
         elif phase == "reconciliation_required":
-            body += '<p>Refresh after the running session finishes. If interrupted, inspect the local receipts and reconcile possible charges before starting another run. Do not retry automatically.</p>'
+            if app.factory_panel is not None and app.factory_panel.creative_active(project_id, run_id):
+                body += f'<p role="status">Creative worker active. <a href="{e(creative_url(project_id, run_id))}">Refresh session</a> to see recorded results.</p>'
+            else:
+                body += '<p>Outcome not verified. Inspect the local receipts and reconcile possible charges before starting another run. Do not retry automatically.</p>'
         if status.get("session_sha256"):
             body += f'<details><summary>Session digest</summary><pre><code>{e(status["session_sha256"])}</code></pre></details>'
     body += '<p><a href="https://github.com/Sinnay-p/game-studio-x/blob/main/docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff">First playable UAT runbook</a></p>'
