@@ -10,6 +10,7 @@ import threading
 from urllib.parse import urlencode
 
 from studio_x.autonomous import Factory, _regular
+from studio_x.creative_session import _claim_creative, _execute_claimed_creative
 from studio_x.session import interactive_session_lock
 from studio_x.workspaces import _directory, _publish, _read, _run_id
 
@@ -124,6 +125,57 @@ class FactoryPanel:
         self._thread = None
         self._active = None
         self._nonces = {}
+        self.creative_planner = None
+        self.creative_config = None
+        self._creative_active = False
+
+    def enable_creative(self, planner, config):
+        """Trusted startup configuration only, after the operator's G0 gate."""
+        self.creative_planner = planner
+        self.creative_config = config
+
+    def creative_active(self, project_id, run_id):
+        with self._guard:
+            return self._creative_active and self._active == (project_id, run_id)
+
+    def start_creative(self, project_id, run_id, plan_sha256, nonce):
+        with self._guard:
+            if self.creative_planner is None:
+                raise ValueError("Creative execution is not configured.")
+            if self._active is not None:
+                raise ValueError("A local factory or creative worker is already active.")
+            if self._nonces.get(nonce) != (project_id, run_id, plan_sha256):
+                raise ValueError("Creative form expired or already used.")
+            lock = interactive_session_lock(self.store, project_id)
+            lock.__enter__()
+            try:
+                claim = _claim_creative(self.factory, project_id, run_id,
+                                        self.creative_config, self.creative_planner,
+                                        authorized=True, expected_plan_sha256=plan_sha256)
+                del self._nonces[nonce]
+                self._active = (project_id, run_id)
+                self._creative_active = True
+                self._thread = threading.Thread(target=self._execute_creative,
+                    args=(project_id, run_id, lock, claim), name="studio-x-creative", daemon=False)
+                self._thread.start()
+            except BaseException:
+                self._active = None
+                self._creative_active = False
+                lock.__exit__(None, None, None)
+                raise
+
+    def _execute_creative(self, project_id, run_id, lock, claim):
+        try:
+            _execute_claimed_creative(self.factory, project_id, run_id,
+                                      self.creative_planner, claim)
+        except Exception:
+            # The immutable claim and receipts require reconciliation; no replay.
+            pass
+        finally:
+            lock.__exit__(None, None, None)
+            with self._guard:
+                self._active = None
+                self._creative_active = False
 
     def issue_nonce(self, project_id):
         """One-time local form token, bounded to this server and project."""
@@ -197,7 +249,7 @@ class FactoryPanel:
 
     def observe(self, project_id, run_id):
         with self._guard:
-            active = self._active == (project_id, run_id)
+            active = not self._creative_active and self._active == (project_id, run_id)
         state = self.factory.status(project_id, run_id)
         folder = self.factory._folder(project_id, run_id)
         outcome = folder / "ui-outcome.json"
