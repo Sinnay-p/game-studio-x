@@ -49,7 +49,7 @@ def render_recovery(panel, project_id, run_id, state):
     status_command = f"{prefix} status {identity}"
     body = '<section><h2>Checkpoint recovery</h2>'
     if state["active"]:
-        return body + '<p>A worker is active. Wait for recorded evidence; do not start a parallel build.</p></section>'
+        return body + '<p>While a worker is active, wait for recorded evidence; do not start a parallel build. Use Refresh status when the worker stops to see current checkpoint guidance.</p></section>'
     if state["state"] == "adapter_stages_complete":
         return body + '<p>All adapter stages have completed. Proceed to actual gameplay, visual review and desktop export, not another build.</p></section>'
     body += f'<p>Inspect the exact run from the original checkout:</p><pre><code>{e(status_command)}</code></pre>'
@@ -69,13 +69,12 @@ def render_recovery(panel, project_id, run_id, state):
                      'owns the game, and obtain separate owner authorization for remaining work. Use the same checkout, '
                      'workspace, trusted Godot image, socket, budget and original provider configuration. '
                      'A checkpoint is not a new approval.</p>')
-            command = (f'{prefix} continue-build {identity}\n'
-                       '  --claude "${CLAUDE_EXECUTABLE:?set original Claude executable}"'
-                       ' --budget-usd "${APPROVED_PER_CALL_USD:?set approved budget}"\n'
-                       '  --godot-image "${GODOT_IMAGE_ID:?set original image ID}"'
-                       ' --docker-socket "${DOCKER_SOCKET:?set original socket}"\n'
-                       '  --specialists --pixel-assets')
-            command = command.replace("\n", " \\\n")
+            command = (f'{prefix} continue-build {identity}'
+                       ' --claude "${CLAUDE_EXECUTABLE:?set original Claude executable}"'
+                       ' --budget-usd "${APPROVED_PER_CALL_USD:?set approved budget}"'
+                       ' --godot-image "${GODOT_IMAGE_ID:?set original image ID}"'
+                       ' --docker-socket "${DOCKER_SOCKET:?set original socket}"'
+                       ' --specialists --pixel-assets')
             body += ('<p>CLI continuation template for the default browser pixel/audio configuration only. '
                      'Set the variables to the original approved values before executing. For the original ComfyUI '
                      'configuration, replace --pixel-assets with --comfy-workflow and its original path and port; '
