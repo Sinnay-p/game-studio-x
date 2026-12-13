@@ -196,6 +196,34 @@ def decide_creative(factory, project_id, run_id, *, expected_session_sha256,
         return creative_status(factory, project_id, run_id)
 
 
+def handoff_creative(factory, project_id, run_id, *, expected_session_sha256):
+    """Create an ordinary unstarted factory plan for the exact approved option.
+
+    No provider, game execution, or production authorization is implied. Each
+    explicit handoff creates a new plan; existing plans are never rewritten.
+    """
+    with interactive_session_lock(factory.workspaces, project_id):
+        _, _, status = _load(factory, project_id, run_id)
+        if (status["phase"] != "approved"
+                or status["session_sha256"] != expected_session_sha256):
+            raise ValueError("Handoff requires the exact approved creative session")
+        folder, source = factory._plan(project_id, run_id)
+        selected = next(option for option in status["draft"]["options"]
+                        if option["id"] == status["selected_option"])
+        claim = _read(folder / "creative" / "claim.json")
+        _verify(claim)
+        brief = {"original_idea": source["idea"], "approved_concept": selected,
+                 "creative_configuration": claim["configuration"],
+                 "source_run_id": run_id, "source_session_sha256": expected_session_sha256}
+        idea = ("Prototype only the selected concept. Preserve its core mechanic and scope; "
+                "material creative changes require human approval.\n"
+                + json.dumps(brief, ensure_ascii=False, sort_keys=True))
+        plan = factory.plan(project_id, idea, assets=folder / "references",
+                            expected_assets=source["assets"])
+        return {"plan": plan, "source_session_sha256": expected_session_sha256,
+                "production_authorized": False, "publication_authorized": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -203,7 +231,8 @@ def main():
     run = commands.add_parser("run", help="Run proposal, critique and at most one revision")
     status = commands.add_parser("status", help="Read private creative evidence")
     decide = commands.add_parser("decide", help="Record a concept decision, not a production grant")
-    for command in (run, status, decide):
+    handoff = commands.add_parser("handoff", help="Plan the exact selected concept without building")
+    for command in (run, status, decide, handoff):
         command.add_argument("project_id")
         command.add_argument("run_id")
     run.add_argument("--config", type=Path, required=True, help="Effective creative configuration JSON")
@@ -213,6 +242,7 @@ def main():
     run.add_argument("--authorize-provider", action="store_true",
                      help="Authorize sending idea, reference metadata and config to Claude")
     decide.add_argument("--session-sha256", required=True)
+    handoff.add_argument("--session-sha256", required=True)
     decide.add_argument("--decision", choices=("approve", "pivot", "stop"), required=True)
     decide.add_argument("--option-id")
     args = parser.parse_args()
@@ -233,12 +263,15 @@ def main():
             result = decide_creative(factory, args.project_id, args.run_id,
                                      expected_session_sha256=args.session_sha256,
                                      decision=args.decision, option_id=args.option_id)
+        elif args.command == "handoff":
+            result = handoff_creative(factory, args.project_id, args.run_id,
+                                      expected_session_sha256=args.session_sha256)
         else:
             result = creative_status(factory, args.project_id, args.run_id)
     except (ValueError, OSError) as exc:
         parser.exit(2, f"creative session error: {exc}\n")
     print(json.dumps(result, indent=2))
-    return 1 if result["phase"] == "reconciliation_required" else 0
+    return 1 if result.get("phase") == "reconciliation_required" else 0
 
 
 if __name__ == "__main__":

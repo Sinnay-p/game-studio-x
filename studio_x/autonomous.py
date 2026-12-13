@@ -64,7 +64,7 @@ class Factory:
         self.workspaces.get_project(project_id)
         return _directory(self.workspaces._project(project_id) / "runs" / ("factory-" + _run_id(run_id)))
 
-    def plan(self, project_id, idea, assets=None):
+    def plan(self, project_id, idea, assets=None, *, expected_assets=None):
         project = self.workspaces.get_project(project_id)
         if project["engine"] != "godot":
             raise ValueError("Factory v1 supports Godot only")
@@ -98,6 +98,8 @@ class Factory:
                     shutil.copyfile(path, dest)
                     inventory.append({"path": relative, "bytes": dest.stat().st_size,
                                       "sha256": _digest(dest), "rights": "unverified"})
+            if expected_assets is not None and inventory != expected_assets:
+                raise ValueError("Reference inventory differs from approved snapshot")
             record = _sealed({"schema_version": 1, "id": run_id, "project_id": project_id,
                               "engine": "godot", "idea": idea, "assets": inventory,
                               "execution": "not_started", "created_at": _now(),
