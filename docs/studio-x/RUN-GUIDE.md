@@ -2,6 +2,106 @@
 
 Status: interactive operator pilot. The control plane provisions the original Claude Code Game Studios framework and prepares a verified initial handoff. The terminal launcher can start or resume Claude interactively; the browser prepares sessions only. Unattended tasks, live model spend enforcement and completed-game certification are not supported.
 
+## First playable UAT agent handoff
+
+**Status:** implementation ready for operator-led validation, not live-runtime verified. At the #40 merge baseline, the complete creative-to-plan path is implemented; the next action is G0 trusted-engine fixtures, not additional platform development. See [state.md](../../state.md) for verified evidence and [first-game roadmap](FIRST-GAME-ROADMAP.md) for scope and acceptance. Use a private local checkout/workspace on macOS or Linux; the agent can execute approved local commands but cannot infer permission to spend money, access Docker, install software, share assets, or launch untrusted game code.
+
+### A. Resume safely and preflight
+
+Check current GitHub main, open PRs and active branches before choosing work. Do not overwrite local edits or another agent's workspace. Fetch and fast-forward only a clean main; use a full clone. Run the following in the repository root as the local non-root operator:
+
+```sh
+git status --short
+git branch --show-current
+git rev-parse HEAD
+git fetch origin
+# Only with a clean main and no concurrent work:
+git pull --ff-only origin main
+id -u
+command -v uv
+command -v docker
+command -v claude
+docker info
+claude --version
+./studio setup
+./studio test
+```
+
+The operator must supply or approve the following, rather than the agent downloading arbitrary images or changing host permissions:
+
+- A trusted local Docker daemon reachable by the non-root POSIX operator, with the private workspace mount accessible. Docker access is privileged. Do not mount the socket or host HOME into game containers.
+- An already installed, trusted Godot 4 **editor** image with /bin/sh, coreutils and /usr/local/bin/godot. Use its content ID, not a mutable tag; no automatic image pulls. Review image provenance and architecture compatibility with the actual Mac/Linux host. An installed desktop Godot editor alone does not satisfy this gate.
+- For live model calls only: trusted native Claude Code executable supporting the documented restricted CLI flags, dedicated ANTHROPIC_API_KEY configured privately by the owner, and an explicitly authorized per-call and overall budget/provider-side spending limit. Never print the key, store it in config or pass it as a command argument. The existing text-only provider does not reuse an ordinary interactive subscription session.
+- A private absolute workspace outside Git checkouts, original game idea, authorized base references (optional), and the effective configuration JSON without secrets. Do not silently interpret an asset filename as rights clearance. Start without extra asset providers; enable a trusted optional provider only when needed and separately authorized.
+
+If a prerequisite is unavailable, mark the step blocked; do not replace Docker with direct host execution or run a paid session to work around it. Record the missing item, owner and next action.
+
+### B. G0 — live Godot fixture validation (no model calls)
+
+After the owner selects the trusted already-installed image and socket, set these placeholders to actual local values. Choose a new evidence directory whose parent exists outside the public checkout.
+
+```sh
+export STUDIO_ROOT="$HOME/studio-x-private"
+GODOT_IMAGE_ID=$(docker image inspect --format '{{.Id}}' YOUR_TRUSTED_IMAGE)
+DOCKER_SOCKET=/var/run/docker.sock
+# If Docker Desktop uses the user socket, set DOCKER_SOCKET to:
+# $HOME/.docker/run/docker.sock
+EVIDENCE_DIR="$HOME/studio-x-uat/fixtures-001"
+uv run --locked python -m tests_live_studio_x.survival_fixture \
+  --godot-image "$GODOT_IMAGE_ID" --docker-socket "$DOCKER_SOCKET" \
+  --output "$EVIDENCE_DIR"
+```
+
+Require exit 0 and retain all three actual candidate manifests, logs and receipts: positive -> trace_matches, movement_disabled -> trace_mismatch with movement failure only, missing_action -> instrumentation_missing. Verify the retained image ID, harness digest, manifest digest, seed and process outcome; inspect cleanup errors. See [fixture contract](AUTONOMOUS-FACTORY.md#explicit-engine-fixture-check). A passing fixture validates this controller/image pairing, not the generated game. If it fails, diagnose the actual engine or environment error, fix only the reproduced blocker, and rerun into a new evidence directory. Never weaken the test or claim a pass from synthetic output.
+
+### C. G2/G3 — real creative session and exact human decision
+
+Only after G0 is satisfied and the owner explicitly approves sending the specified inputs and spending the budget, create or reuse an existing private Godot project. The following illustrates a new run; skip create if the project already exists. Replace uppercase placeholders with the actual owner-selected values, and use the exact returned IDs. Omit --assets if none are supplied. Do not use the example name as an approved game title.
+
+```sh
+./studio create first-game --title "First game prototype" --engine godot
+./studio factory plan first-game --idea-file /private/idea.md --assets /private/authorized-references
+# Capture the returned plan id as RUN_ID.
+uv run --locked python -m studio_x.creative_session --root "$STUDIO_ROOT" \
+  run first-game RUN_ID --config /private/config.json \
+  --claude "$(command -v claude)" --budget-usd APPROVED_PER_CALL_USD --authorize-provider
+uv run --locked python -m studio_x.creative_session --root "$STUDIO_ROOT" status first-game RUN_ID
+```
+
+The runner makes two to four calls, with at most one automatic revision. Review the actual options, tradeoffs, consolidated critique and receipts with the owner. Stop for a human approve/pivot/stop decision. If blocked at the round limit, do not approve through a blocker. If failed/interrupted, inspect and reconcile provider charges; do not replay. An extra human-requested revision after a nonblocking review is not exposed by this one-shot CLI. Decide only on the exact returned reviewed session digest and owner-selected option:
+
+```sh
+uv run --locked python -m studio_x.creative_session --root "$STUDIO_ROOT" \
+  decide first-game RUN_ID --session-sha256 REVIEWED_SESSION_SHA \
+  --decision approve --option-id OWNER_SELECTED_OPTION
+# Use the NEW approved session digest returned by decide.
+uv run --locked python -m studio_x.creative_session --root "$STUDIO_ROOT" \
+  handoff first-game RUN_ID --session-sha256 APPROVED_SESSION_SHA
+```
+
+Capture the new factory plan ID as BUILD_RUN_ID. Verify the selected (not merely recommended) concept, original idea and identical reference inventory. Handoff does not call a model or authorize production. The combined brief must fit the current plan limit. A second handoff creates another plan; keep the first appropriate plan rather than duplicating it.
+
+### D. First playable — existing factory, not new infrastructure
+
+Before the build, obtain explicit production/budget authorization and satisfy the effective upstream mandatory approvals. For the smallest prototype use one hero, movement, attack, waves, damage, defeat/restart and readable feedback; placeholders only when approved. Cut scope before adding systems. Continue the **new** handoff plan rather than calling build with the original idea and losing the approved selection:
+
+```sh
+./studio factory continue-build first-game BUILD_RUN_ID \
+  --claude "$(command -v claude)" --budget-usd APPROVED_PER_CALL_USD \
+  --godot-image "$GODOT_IMAGE_ID" --docker-socket "$DOCKER_SOCKET"
+./studio factory status first-game BUILD_RUN_ID
+```
+
+Default build allows up to four additional model calls (design, asset plan, source, possible repair). With creative planning that means up to eight calls across the two phases, excluding optional modes; per-call estimates are not a hard aggregate invoice cap. Use a separately enforced provider-side limit. Keep the same checkout/options on resume. The current pipeline generates and packages a source project; default QA is startup smoke only. It does not enforce the survival observer contract or prove fun, actual gameplay, export, rights or visual quality. Do not describe the ZIP as an executable.
+
+Inspect the exact selected initial or repaired manifest and run the existing [survival observer](AUTONOMOUS-FACTORY.md#survival-observer-pilot-f2) against that candidate in the approved isolation boundary. If the generated candidate lacks the required instrumentation, record this as missing instrumentation, not a gameplay verdict. Add only the minimal tested generation/observer integration required by the actual first candidate. Do not execute generated scripts directly on a valuable host. Obtain actual safe playtest observations and owner feedback, then fix real defects and integrate the minimum authorized asset kit. Complete the minimal isolated desktop export and launch check before claiming a first private UAT candidate. The native export path is not yet implemented; do not invent an executable or its command.
+
+### E. Evidence and handoff checkpoint
+
+For each real run retain private: checkout SHA, project/run IDs, effective config digest, owner decisions and budget authorization, fixture/image/harness/candidate identities, actual receipts and costs where available, raw logs, game source, screenshots only if observed, observed gameplay issues, rights inventory and export/launch evidence when available. Distinguish not run, blocked, failed, implemented, verified and human accepted. Share only redacted summaries and safe digests back to the public control-plane repo.
+
+When a step requires human input or cannot execute in the available environment, report the exact next command and prerequisite, then stop. Update [state.md](../../state.md) with the verified status and next action. Do not add general automation to avoid asking for a real approval or hide a missing runtime. A second game, monetization, store submission and general platform enhancements are deferred until the first private playable is observed.
+
 ## Quick start with uv (recommended)
 
 Install uv from https://docs.astral.sh/uv/getting-started/installation/ and Claude Code separately. From a full clone of this repository:
