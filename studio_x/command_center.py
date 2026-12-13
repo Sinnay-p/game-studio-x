@@ -436,9 +436,10 @@ class _Handler(BaseHTTPRequestHandler):
             fields, uploads = parse_intake(self.headers["Content-Type"], body)
             if not secrets.compare_digest(fields.pop("csrf", "").encode("utf-8"), self.app.token.encode("utf-8")):
                 return self._error(403, "Form expired. Reload the local page.")
-            if set(fields) != {"project_id", "idea", "confirm"} or fields["confirm"] != "yes":
+            if set(fields) != {"project_id", "idea", "confirm", "nonce"} or fields["confirm"] != "yes":
                 return self._error(400, "Confirm model use and reference permission before starting.")
             pid = _project_id(fields["project_id"])
+            panel.consume_nonce(pid, fields["nonce"])
             run = panel.start(pid, fields["idea"], uploads)
             return self._send(303, location=factory_url(pid, run))
         except (ValueError, OSError, UnicodeError):
