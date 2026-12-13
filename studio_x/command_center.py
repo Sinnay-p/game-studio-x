@@ -80,10 +80,41 @@ class CommandCenter:
         self.terminal = TerminalLaunch(self.history, enabled=native_terminal)
         self.token = secrets.token_urlsafe(32)
         self.factory_panel = None
+        self.factory_setup = None
 
     def enable_factory(self, adapter, description):
         """Enable only with explicit local operator configuration."""
         self.factory_panel = FactoryPanel(self.store, adapter, description=description)
+
+    def render_readiness(self):
+        """Show operator prerequisites without running providers or Docker from a GET."""
+        configured = self.factory_setup
+        if configured is None:
+            rows = (
+                ("Claude CLI on PATH", "Found" if shutil.which("claude") else "Missing", "Install or select a trusted Claude executable; no authentication check was made."),
+                ("Dedicated API key", "Present" if os.environ.get("ANTHROPIC_API_KEY", "").strip() else "Missing", "Configure the key in your local environment. Its value is never displayed."),
+                ("Provider budget", "Not configured", "Set an estimated per-call budget and a provider-side spending limit."),
+                ("Docker & Godot editor image", "Not checked", "Select a trusted local Godot image and a non-root Docker environment."),
+            )
+        else:
+            rows = configured
+        heading = ("Factory enabled" if self.factory_panel is not None else
+                   "Factory not enabled" if configured is None else "Setup required")
+        items = "".join(f'<li><strong>{_e(name)} — {_e(state)}</strong><small>{_e(action)}</small></li>'
+                        for name, state, action in rows)
+        items += ('<li><strong>Godot fixture validation — Not verified here</strong>'
+                  '<small>Run the positive and negative engine fixtures in the trusted local container. '
+                  'Image preflight alone does not establish gameplay.</small></li>')
+        return f"""<section aria-labelledby="readiness-title"><h2 id="readiness-title">Environment readiness</h2>
+        <p role="status"><strong>{_e(heading)}</strong></p><ul class="steps">{items}</ul>
+        <details><summary>Setup and validation commands</summary>
+        <p>Run from the control-plane checkout as a non-root operator. The trusted editor image must already exist locally. Do not enter credentials in the browser.</p>
+        <pre><code>GODOT_IMAGE_ID=$(docker image inspect --format '{{{{.Id}}}}' YOUR_TRUSTED_IMAGE)
+uv run --locked python -m tests_live_studio_x.survival_fixture --godot-image "$GODOT_IMAGE_ID" --output /absolute/private/new-evidence-dir
+./studio ui --factory-build --factory-godot-image "$GODOT_IMAGE_ID" --factory-budget-usd APPROVED_PER_CALL_USD</code></pre>
+        <p>Set GODOT_IMAGE_ID to the inspected content ID. For Docker Desktop, use --docker-socket on the fixture command and --factory-docker-socket on the UI command if needed. Restart the UI after configuring the prerequisites.</p>
+        <p>See <a href="https://github.com/Sinnay-p/game-studio-x/blob/main/docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff">First playable UAT runbook</a>.</p></details>
+        </section>"""
 
     def enable_conversations(self, config_dir: Path):
         """Explicit local-operator opt-in; never set from a browser request."""
@@ -114,8 +145,10 @@ class CommandCenter:
             rows.append(f'<li><a href="{_e(_url(pid))}"{active}>{_e(project["title"])}<small>{_e(pid)} · {_e(project["engine"])}</small></a></li>')
         nav = "".join(rows) or '<li class="muted">No games yet.</li>'
         content = self._project_page(selected, handoff_id) if selected else (
-            '<h1>Your game studio</h1><p class="muted">Create a game workspace, provision the original Claude Code Game Studios framework, and start an operator-controlled development session.</p>'
-            '<section><h2>Start a new game</h2><ol class="steps"><li>Create a private workspace using the form.</li><li>Provision the original studio files.</li><li>Prepare a Claude session and run its command in your terminal.</li></ol></section>')
+            '<h1>Your game studio</h1><p class="muted">Create a private Godot game and work toward the first playable prototype.</p>'
+            '<section><h2>Start a new game</h2><ol class="steps"><li>Create a private workspace using the form.</li><li>Check the environment and run the Godot fixtures.</li><li>Choose creative direction, approve a concept and build.</li><li>Observe actual gameplay before export.</li></ol>'
+            '<p>For the original interactive Claude workflow, provision the studio and prepare a session. The experimental direct build is separate.</p></section>'
+            + self.render_readiness())
         message = f'<div role="alert" class="notice error">{_e(error)}</div>' if error else ""
         return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio X · Command Center</title><style>{CSS}</style><script src="/assets/activity.js" defer></script></head>
         <body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · operator-controlled</span></header>
@@ -133,8 +166,10 @@ class CommandCenter:
             if record.get("project_id") != pid:
                 raise ValueError("Provisioning receipt belongs to a different project")
         title = f'<h1>{_e(project["title"])}</h1><div class="meta"><span>{_e(pid)}</span><span>Engine intent: {_e(project["engine"])}</span><span>{_e(directory)}</span></div>'
-        if self.factory_panel is not None and project["engine"] == "godot":
-            title += f'<p><a href="{_e(factory_url(pid))}">Open autonomous factory</a></p>'
+        if project["engine"] == "godot":
+            if self.factory_panel is not None:
+                title += f'<p><a href="{_e(factory_url(pid))}">Open autonomous factory</a></p>'
+            title += self.render_readiness()
         if not provisioned:
             claimed = (directory / "upstream.claim.json").exists()
             if claimed or any(source.iterdir()):
@@ -498,23 +533,45 @@ def main():
     parser.add_argument("--factory-reference-images", action="store_true")
     args = parser.parse_args()
     adapter = description = None
+    setup = None
     if args.factory_build:
+        setup = [
+            ("Claude Code & dedicated API key", "Not checked", "Install a trusted Claude CLI and set ANTHROPIC_API_KEY locally."),
+            ("Provider budget", "Not checked", "Set an estimated per-call budget using --factory-budget-usd."),
+            ("Docker & Godot editor image", "Not checked", "Select a trusted local Godot image using --factory-godot-image."),
+            ("Optional asset provider", "Not checked", "Use the default pixel provider or configure a trusted local ComfyUI workflow."),
+        ]
         try:
             from studio_x.claude_factory import ClaudePlanner
             from studio_x.godot_factory import GodotQA, FactoryBuild
             from studio_x.specialists import SpecialistProfiles, SpecialistReview
             from studio_x.pixel_assets import PixelAssets
             if args.factory_godot_image is None or args.factory_budget_usd is None:
-                raise ValueError("Factory requires an explicit Godot image and estimated budget.")
+                if args.factory_godot_image is None:
+                    setup[2] = (setup[2][0], "Required", setup[2][2])
+                if args.factory_budget_usd is None:
+                    setup[1] = (setup[1][0], "Required", setup[1][2])
+                raise ValueError("Missing factory configuration")
+            import math
+            if not math.isfinite(args.factory_budget_usd) or not 0.01 <= args.factory_budget_usd <= 10:
+                setup[1] = (setup[1][0], "Invalid", "Set an estimated per-call budget between 0.01 and 10 USD.")
+                raise ValueError("Invalid budget")
+            setup[1] = (setup[1][0], "Configured", "Estimated per call; not a hard aggregate billing cap.")
             if args.factory_reference_images and args.factory_comfy_workflow is None:
-                raise ValueError("Reference images require a configured ComfyUI workflow.")
+                setup[3] = (setup[3][0], "Setup required", "Reference-image sharing requires a configured local ComfyUI workflow.")
+                raise ValueError("Missing ComfyUI workflow")
             executable = args.factory_claude or shutil.which("claude")
+            setup[0] = (setup[0][0], "Setup required", "Check the trusted Claude executable and dedicated local API key.")
             if not executable:
                 raise ValueError("Claude Code executable is required.")
             planner = ClaudePlanner(Path(executable), os.environ.get("ANTHROPIC_API_KEY", ""),
                                     args.factory_budget_usd, specialists=SpecialistProfiles(args.checkout))
+            setup[0] = (setup[0][0], "Configured", "Executable and key configuration accepted; live authentication not verified.")
+            setup[2] = (setup[2][0], "Setup required", "Check the trusted image content ID, Docker socket and non-root operator.")
             qa = GodotQA(args.factory_godot_image, args.factory_docker_socket)
             qa.preflight()
+            setup[2] = (setup[2][0], "Image preflight passed", "Run the actual Godot fixtures separately before first playable UAT.")
+            setup[3] = (setup[3][0], "Setup required", "Check the configured local asset provider.")
             provider = PixelAssets(planner)
             label = "AI-guided pixel sprites and sound effects"
             if args.factory_comfy_workflow:
@@ -523,15 +580,18 @@ def main():
                                        reference_images=args.factory_reference_images)
                 label = "Local ComfyUI images" + (" with reference-image upload" if args.factory_reference_images else "")
             adapter = FactoryBuild(planner, qa, provider, SpecialistReview(planner))
+            setup[3] = (setup[3][0], "Configured", "Provider configured; actual asset generation not verified.")
             description = (f"{label}. Claude specialist roles enabled. Estimated budget per Claude call: "
                            f"${args.factory_budget_usd:.2f}; up to six calls, not a hard billing cap. "
                            "Game idea, planning text and asset metadata are sent to Claude. "
                            "Local providers may have separate costs.")
         except (ValueError, OSError):
-            parser.exit(2, "Factory configuration invalid. Check Claude, API key, budget, Godot image and local provider.\n")
+            # Keep the read-only setup and original studio available; paid actions stay disabled.
+            adapter = description = None
     with make_server(args.root, args.checkout, port=args.port,
                      native_terminal=args.native_terminal,
                      conversation_viewer=args.conversation_viewer) as server:
+        server.app.factory_setup = setup
         if adapter is not None:
             server.app.enable_factory(adapter, description)
         print(f"Studio X: http://127.0.0.1:{server.server_address[1]}", flush=True)

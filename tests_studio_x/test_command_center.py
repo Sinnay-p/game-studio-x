@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from studio_x.command_center import make_server
+from studio_x.command_center import main, make_server
 from studio_x.workspaces import WorkspaceStore
 
 
@@ -49,6 +49,41 @@ class CommandCenterTest(unittest.TestCase):
         self.assertIn("no-store", headers["Cache-Control"])
         self.assertEqual(headers["Referrer-Policy"], "same-origin")
         return re.search(r'name="csrf" value="([^"]+)"', body).group(1)
+
+    def test_setup_is_visible_before_factory_is_enabled(self):
+        status, _, page = self.request()
+        self.assertEqual(status, 200)
+        self.assertIn("Environment readiness", page)
+        self.assertIn("Factory not enabled", page)
+        self.assertIn("Godot fixture validation", page)
+        self.assertIn("Not verified", page)
+        self.assertIn("--factory-godot-image", page)
+        self.store.create_project("alpha", "Alpha", "godot")
+        _, _, page = self.request(path="/?project=alpha")
+        self.assertIn("Environment readiness", page)
+        self.assertNotIn("Open autonomous factory", page)
+        self.assertEqual(self.request(path="/factory?project=alpha")[0], 404)
+
+    def test_invalid_factory_configuration_keeps_ui_open_with_specific_guidance(self):
+        # Exercise the real CLI entrypoint, replacing only the server lifetime.
+        import sys
+        from unittest.mock import MagicMock
+        app = self.server.app
+        server = MagicMock()
+        server.__enter__.return_value = server
+        server.app = app
+        server.server_address = self.server.server_address
+        argv = ["command_center", "--root", str(self.root), "--factory-build"]
+        with patch.object(sys, "argv", argv), patch(
+                "studio_x.command_center.make_server", return_value=server):
+            main()
+        server.serve_forever.assert_called_once()
+        status, _, page = self.request()
+        self.assertEqual(status, 200)
+        self.assertIn("Setup required", page)
+        self.assertIn("Select a trusted local Godot image", page)
+        self.assertIn("Set an estimated per-call budget", page)
+        self.assertIsNone(app.factory_panel)
 
     def test_autonomous_factory_is_opt_in_and_scoped(self):
         from test_factory_panel import multipart

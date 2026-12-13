@@ -9,6 +9,31 @@ from studio_x.command_center import make_server
 
 
 class FactoryBrowserTest(unittest.TestCase):
+    def test_setup_guidance_visible_without_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server = make_server(Path(tmp) / "private", Path(__file__).resolve().parents[1], port=0)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch()
+                    try:
+                        page = browser.new_page(viewport={"width": 1440, "height": 900})
+                        page.goto(f"http://127.0.0.1:{server.server_address[1]}")
+                        expect(page.get_by_role("heading", name="Environment readiness")).to_be_visible()
+                        expect(page.get_by_text("Factory not enabled", exact=True)).to_be_visible()
+                        expect(page.get_by_text("Godot fixture validation — Not verified here")).to_be_visible()
+                        page.get_by_text("Setup and validation commands", exact=True).click()
+                        expect(page.get_by_text("GODOT_IMAGE_ID=$(docker image inspect", exact=False)).to_be_visible()
+                        page.set_viewport_size({"width": 390, "height": 844})
+                        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                    finally:
+                        browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+                server.server_close()
+
     def test_native_upload_and_progress(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "private"

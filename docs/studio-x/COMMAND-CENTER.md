@@ -18,6 +18,10 @@ The pilot is bound to loopback only, uses POST plus a per-process CSRF token for
 
 The current tests exercise the real HTTP workflow and original framework provisioning. No browser-level visual or accessibility certification yet. Later work: live provider integration, execution monitoring/cancellation, approvals, builds, and full Command Center acceptance gates.
 
+## First-playable readiness
+
+The home page and each Godot project now show factory prerequisites and the next setup action. Starting with incomplete `--factory-build` configuration keeps the local UI available; the factory remains disabled until a successful restart with valid configuration. Checks distinguish accepted configuration and image preflight from real provider authentication, Godot fixture observations and gameplay. No provider or Docker execution occurs on page refresh. The existing direct build remains experimental; it does not yet include the separate creative session, concept approval or handoff. Use the [first playable UAT runbook](RUN-GUIDE.md#first-playable-uat-agent-handoff) for those steps until the browser integration is complete.
+
 ## Browser form troubleshooting
 
 If a previous version shows `Cross-origin actions are not permitted` for a local form, update the checkout, stop the old server with Ctrl+C, restart `./studio ui`, and reload the page to obtain a fresh form token. Use a single loopback address throughout the session (`http://127.0.0.1:8765` or `http://localhost:8765`), without a proxy or tunnel. The same-origin referrer policy preserves native form Origin metadata while suppressing cross-origin referrers. Host, Origin, fetch-site and CSRF checks remain enforced.
