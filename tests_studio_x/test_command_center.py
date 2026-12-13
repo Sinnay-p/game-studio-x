@@ -137,6 +137,32 @@ class CommandCenterTest(unittest.TestCase):
         self.assertIn("Concept approved", self.request(path=path)[2])
         self.assertEqual(self.request("POST", "/creative/decide", fields)[0], 400)
         self.assertEqual(factory.status("alpha", plan["id"])["state"], "planned")
+        approved = creative_status(factory, "alpha", plan["id"])
+        prepare = {"csrf": self.token(), "project_id": "alpha", "run_id": plan["id"],
+                   "session_sha256": approved["session_sha256"]}
+        self.assertIn("Prepare build plan", self.request(path=path)[2])
+        self.assertEqual(self.request("POST", "/creative/handoff",
+                                      {**prepare, "session_sha256": result["session_sha256"]})[0], 400)
+        self.assertEqual(self.request("POST", "/creative/handoff",
+                                      {**prepare, "project_id": "beta"})[0], 400)
+        self.assertEqual(self.request("POST", "/creative/handoff", prepare,
+                                      {"Origin": "https://example.com"})[0], 403)
+        self.assertEqual(self.request("POST", "/creative/handoff",
+                                      {**prepare, "csrf": "wrong"})[0], 403)
+        self.assertEqual(self.request("POST", "/creative/handoff", prepare)[0], 303)
+        _, _, page = self.request(path=path)
+        self.assertIn("Build plan prepared", page)
+        build_id = re.search(r'id="prepared-build-id">([0-9a-f]{32})<', page).group(1)
+        self.assertNotEqual(build_id, plan["id"])
+        _, build = factory._plan("alpha", build_id)
+        self.assertIn("Dodge", build["idea"])
+        self.assertNotIn("Defend", build["idea"])
+        self.assertEqual(build["assets"], plan["assets"])
+        self.assertEqual(factory.status("alpha", build_id)["state"], "planned")
+        self.assertEqual(self.request("POST", "/creative/handoff", prepare)[0], 303)
+        self.assertIn(build_id, self.request(path=path)[2])
+        from studio_x.factory_panel import list_factory_runs
+        self.assertEqual(set(list_factory_runs(self.store, "alpha")), {plan["id"], build_id})
         self.assertEqual(planner.complete.call_count, 2)
 
     def test_autonomous_factory_is_opt_in_and_scoped(self):
