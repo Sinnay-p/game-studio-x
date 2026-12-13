@@ -54,17 +54,17 @@ class SpecialistFactoryTests(unittest.TestCase):
                 files.append({"path": name, "bytes": source.stat().st_size,
                               "sha256": hashlib.sha256(source.read_bytes()).hexdigest()})
             manifest = game.parent / "manifest.json"
-            _publish(manifest, {"files": files})
+            _publish(manifest, {"schema_version": 1, "files": files})
             design = root / "design"
             design.mkdir()
             (design / "game-brief.md").write_text("Survive waves")
             out = root / "qa"
             out.mkdir()
-            _publish(out / "qa.json", {"kind": "offline_startup_smoke", "status": "succeeded",
+            _publish(out / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke", "status": "succeeded",
                       "gameplay_verified": False, "container_removed": True,
                       "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()})
             planner = Mock()
-            planner.complete.return_value = ("Missing gameplay evidence.\n", {"status": "failed"})
+            planner.complete.return_value = ("Missing gameplay evidence.\n", {"schema_version": 1, "status": "failed"})
             reviewer = SpecialistReview(planner)
             request = {"prior_outputs": {"design": str(design), "vertical_slice": str(game.parent)}}
             result = reviewer(request, out, repaired=False)
@@ -91,7 +91,7 @@ class SpecialistFactoryTests(unittest.TestCase):
             factory = Factory(store)
             run = factory.plan("alpha", "Survive waves")
             def adapter(stage, request, output):
-                _publish(output / "provider.json", {"specialist": profiles.context(stage)[1]})
+                _publish(output / "provider.json", {"schema_version": 1, "specialist": profiles.context(stage)[1]})
                 return {"status": "succeeded", "artifacts": ["provider.json"]}
             factory.advance("alpha", run["id"], adapter)
             validate_specialist_resume(factory, "alpha", run["id"], profiles)
