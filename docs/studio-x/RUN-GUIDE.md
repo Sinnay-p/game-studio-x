@@ -1,10 +1,10 @@
 # Studio X — run and continue a game
 
-Status: interactive operator pilot. The control plane provisions the original Claude Code Game Studios framework and prepares a verified initial handoff. The terminal launcher can start or resume Claude interactively; the browser prepares sessions only. Unattended tasks, live model spend enforcement and completed-game certification are not supported.
+Status: interactive operator pilot. The control plane provisions the original Claude Code Game Studios framework and prepares a verified initial handoff. The terminal launcher can start or resume Claude interactively. The opt-in local Command Center also supports the guided creative and separately authorized production workflow. Unattended tasks, live model spend enforcement and completed-game certification are not supported.
 
 ## First playable UAT agent handoff
 
-**Status:** implementation ready for operator-led validation, not live-runtime verified. At the #40 merge baseline, the complete creative-to-plan path is implemented; the next action is G0 trusted-engine fixtures, not additional platform development. See [state.md](../../state.md) for verified evidence and [first-game roadmap](FIRST-GAME-ROADMAP.md) for scope and acceptance. Use a private local checkout/workspace on macOS or Linux; the agent can execute approved local commands but cannot infer permission to spend money, access Docker, install software, share assets, or launch untrusted game code.
+**Status:** the guided creative-to-production browser workflow is implemented for operator-led validation, not live-runtime verified. The next action is G0 trusted-engine fixtures and the first real creative/build run, not speculative platform development. See [state.md](../../state.md) for verified evidence and [first-game roadmap](FIRST-GAME-ROADMAP.md) for scope and acceptance. Use a private local checkout/workspace on macOS or Linux; the agent can execute approved local commands but cannot infer permission to spend money, access Docker, install software, share assets, or launch untrusted game code.
 
 ### A. Resume safely and preflight
 
@@ -36,7 +36,34 @@ The operator must supply or approve the following, rather than the agent downloa
 
 If a prerequisite is unavailable, mark the step blocked; do not replace Docker with direct host execution or run a paid session to work around it. Record the missing item, owner and next action.
 
-### B. G0 — live Godot fixture validation (no model calls)
+### Preferred guided browser workflow
+
+With the operator's approved private configuration, trusted installed editor image, Docker socket and budget, start the UI using a fresh evidence directory whose parent exists outside Git checkouts:
+
+```sh
+export STUDIO_ROOT="$HOME/studio-x-private"
+GODOT_IMAGE_ID=$(docker image inspect --format '{{.Id}}' YOUR_TRUSTED_IMAGE)
+DOCKER_SOCKET=/var/run/docker.sock
+# On Docker Desktop, use $HOME/.docker/run/docker.sock if needed.
+./studio ui --factory-build --factory-godot-image "$GODOT_IMAGE_ID" \
+  --factory-docker-socket "$DOCKER_SOCKET" \
+  --factory-budget-usd APPROVED_PER_CALL_USD \
+  --creative-config /absolute/private/config.json \
+  --creative-fixture-output "$HOME/studio-x-uat/fixtures-001"
+```
+
+Open http://127.0.0.1:8765 and check Environment readiness. The explicit startup fixture option runs the three G0 cases below, with no paid model calls. If the expectations do not match, creative/approved production remains disabled; inspect the retained evidence. Image preflight alone does not pass G0.
+
+1. Create a private Godot project, open **Creative sessions**, enter the idea and optional authorized base assets, and click **Save creative brief**.
+2. Open that saved brief; inspect the actual configuration, reference inventory and estimated per-call and four-call budget. With explicit owner approval, click **Start Creative Session**. Refresh to see the recorded result; do not replay an incomplete claim.
+3. Review the options, recommendation, critique and receipts. Obtain the exact human concept decision; approve, pivot or stop. A blocked review cannot be approved.
+4. Click **Prepare build plan**. Verify the exact selected concept and unchanged references. Preparation does not spend money or authorize production.
+5. Complete all applicable upstream approvals and obtain separate owner authorization for the production provider, budget and reference usage. Click **Start Production** on the approved session. The checkbox records operator attestation, not automatic upstream approval verification. The existing worker uses the exact prepared plan and opens its build progress page. The default browser build permits up to six additional Claude calls; with creative, up to ten estimated per-call budgets across both phases, excluding separate local provider costs. This is not a hard aggregate billing cap.
+6. Monitor completed stage receipts and inspect any failure/unknown outcome. Download a source ZIP only if its receipt and archive integrity checks pass. No automatic replay, publication or browser resume. Continue with the actual gameplay/visual validation and desktop export described in D.
+
+Sections B–D provide CLI alternatives and evidence checks. Do not execute both paths for the same attempt, reuse a fixture output directory, or create a duplicate production plan. Preserve the exact IDs and reconcile interrupted calls before any separately authorized continuation.
+
+### B. G0 — live Godot fixture validation (no model calls; CLI alternative)
 
 After the owner selects the trusted already-installed image and socket, set these placeholders to actual local values. Choose a new evidence directory whose parent exists outside the public checkout.
 
@@ -54,7 +81,7 @@ uv run --locked python -m tests_live_studio_x.survival_fixture \
 
 Require exit 0 and retain all three actual candidate manifests, logs and receipts: positive -> trace_matches, movement_disabled -> trace_mismatch with movement failure only, missing_action -> instrumentation_missing. Verify the retained image ID, harness digest, manifest digest, seed and process outcome; inspect cleanup errors. See [fixture contract](AUTONOMOUS-FACTORY.md#explicit-engine-fixture-check). A passing fixture validates this controller/image pairing, not the generated game. If it fails, diagnose the actual engine or environment error, fix only the reproduced blocker, and rerun into a new evidence directory. Never weaken the test or claim a pass from synthetic output.
 
-### C. G2/G3 — real creative session and exact human decision
+### C. G2/G3 — real creative session and exact human decision (CLI alternative)
 
 Only after G0 is satisfied and the owner explicitly approves sending the specified inputs and spending the budget, create or reuse an existing private Godot project. The following illustrates a new run; skip create if the project already exists. Replace uppercase placeholders with the actual owner-selected values, and use the exact returned IDs. Omit --assets if none are supplied. Do not use the example name as an approved game title.
 
@@ -79,11 +106,11 @@ uv run --locked python -m studio_x.creative_session --root "$STUDIO_ROOT" \
   handoff first-game RUN_ID --session-sha256 APPROVED_SESSION_SHA
 ```
 
-Capture the new factory plan ID as BUILD_RUN_ID. Verify the selected (not merely recommended) concept, original idea and identical reference inventory. Handoff does not call a model or authorize production. The combined brief must fit the current plan limit. A second handoff creates another plan; keep the first appropriate plan rather than duplicating it.
+Capture the new factory plan ID as BUILD_RUN_ID. Verify the selected (not merely recommended) concept, original idea and identical reference inventory. Handoff does not call a model or authorize production. The combined brief must fit the current plan limit. A second CLI handoff creates another plan; keep the first appropriate plan rather than duplicating it. Browser handoff is stable for the exact approved session.
 
 ### D. First playable — existing factory, not new infrastructure
 
-Before the build, obtain explicit production/budget authorization and satisfy the effective upstream mandatory approvals. For the smallest prototype use one hero, movement, attack, waves, damage, defeat/restart and readable feedback; placeholders only when approved. Cut scope before adding systems. Continue the **new** handoff plan rather than calling build with the original idea and losing the approved selection:
+Before the build, obtain explicit production/budget authorization and satisfy the effective upstream mandatory approvals. For the smallest prototype use one hero, movement, attack, waves, damage, defeat/restart and readable feedback; placeholders only when approved. Cut scope before adding systems. Use **Start Production** on the prepared approved browser session, or use the following CLI alternative. Continue the **new** handoff plan rather than calling build with the original idea and losing the approved selection. For a previously dispatched run, first reconcile the worker and any provider charges, verify completed checkpoint receipts and ensure no active process:
 
 ```sh
 ./studio factory continue-build first-game BUILD_RUN_ID \
@@ -92,7 +119,7 @@ Before the build, obtain explicit production/budget authorization and satisfy th
 ./studio factory status first-game BUILD_RUN_ID
 ```
 
-Default build allows up to four additional model calls (design, asset plan, source, possible repair). With creative planning that means up to eight calls across the two phases, excluding optional modes; per-call estimates are not a hard aggregate invoice cap. Use a separately enforced provider-side limit. Keep the same checkout/options on resume. The current pipeline generates and packages a source project; default QA is startup smoke only. It does not enforce the survival observer contract or prove fun, actual gameplay, export, rights or visual quality. Do not describe the ZIP as an executable.
+The default CLI build allows up to four additional model calls (design, asset plan, source, possible repair). With creative planning that means up to eight calls across the two phases, excluding optional modes; per-call estimates are not a hard aggregate invoice cap. Use a separately enforced provider-side limit. Keep the same checkout/options on resume. The current pipeline generates and packages a source project; default QA is startup smoke only. It does not enforce the survival observer contract or prove fun, actual gameplay, export, rights or visual quality. Do not describe the ZIP as an executable.
 
 Inspect the exact selected initial or repaired manifest and run the existing [survival observer](AUTONOMOUS-FACTORY.md#survival-observer-pilot-f2) against that candidate in the approved isolation boundary. If the generated candidate lacks the required instrumentation, record this as missing instrumentation, not a gameplay verdict. Add only the minimal tested generation/observer integration required by the actual first candidate. Do not execute generated scripts directly on a valuable host. Obtain actual safe playtest observations and owner feedback, then fix real defects and integrate the minimum authorized asset kit. Complete the minimal isolated desktop export and launch check before claiming a first private UAT candidate. The native export path is not yet implemented; do not invent an executable or its command.
 
@@ -148,7 +175,7 @@ Run from the control-plane checkout (or call the script by its absolute path).
 | `./studio catalogue` | Print the original agent and skill catalogue as JSON. |
 | `./studio help` | Show the launcher commands. |
 
-Use `ID` as a placeholder for your game's project ID. Start and resume require an interactive terminal and an installed, authenticated Claude Code CLI. The browser prepares an exact tracked launch command and displays persistent session history. On macOS, explicitly opt in with `./studio ui --native-terminal` to open a prepared session in Terminal; Claude still runs interactively there. The browser does not launch a playable game. Stop the browser server with Ctrl+C; game data is retained. For a different workspace, set an absolute private `STUDIO_ROOT` before invoking the launcher. Python 3.12 is the local default, and the locked environment supports Python 3.10+.
+Use `ID` as a placeholder for your game's project ID. Start and resume require an interactive terminal and an installed, authenticated Claude Code CLI. The browser prepares an exact tracked launch command and displays persistent session history. On macOS, explicitly opt in with `./studio ui --native-terminal` to open a prepared session in Terminal; Claude still runs interactively there. The opt-in guided browser workflow can produce a source candidate; it does not launch an exported playable game. Stop the browser server with Ctrl+C; game data is retained. For a different workspace, set an absolute private `STUDIO_ROOT` before invoking the launcher. Python 3.12 is the local default, and the locked environment supports Python 3.10+.
 
 ## 1. Manual prerequisites (macOS or Linux)
 
