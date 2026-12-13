@@ -62,7 +62,9 @@ def render_recovery(panel, project_id, run_id, state):
     elif state["state"] == "ready":
         body += (f'<p><strong>Verified checkpoint available.</strong> Next unclaimed stage: '
                  f'{e(LABELS[state["next_stage"]])}. Completed stage receipts and artifacts passed integrity checks.</p>')
-        if panel.busy:
+        if state.get("test_drive"):
+            body += '<p>Test drive continuation is not supported by the ordinary CLI template. Inspect the retained evidence; do not bypass the required survival observation.</p>'
+        elif panel.busy:
             body += '<p>Another local worker is active. Recheck after it finishes.</p>'
         else:
             body += ('<p>First reconcile all previous processes and provider charges, confirm no other CLI or UI worker '
@@ -115,6 +117,10 @@ def render_factory(app, project_id, run_id, base_css):
         <section><h2>Build history</h2><ul class="factory-history">{history}</ul></section>"""
     else:
         state = panel.observe(project_id, run_id)
+        if state.get("test_drive"):
+            heading += ('<section><h2>Autonomous Test Drive · Survival Arena</h2>'
+                        '<p>Gameplay observation is required before source packaging. A matching trace is advisory evidence, '
+                        'not human gameplay certification or desktop export. Refresh status to inspect the recorded result.</p></section>')
         refresh = factory_url(project_id, run_id)
         endpoint = "/api/factory?" + urlencode({"project": project_id, "run": run_id})
         stages = []
