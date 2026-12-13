@@ -34,6 +34,8 @@ def state_label(state):
         return "Pipeline stages complete"
     if state["worker_outcome"] == "worker_error":
         return "Build stopped — inspect local evidence"
+    if state.get("dispatch_recorded") and state["worker_outcome"] is None and state["state"] in ("planned", "ready"):
+        return "Dispatched — outcome unknown; inspect evidence"
     return {"planned": "Not started", "ready": "Checkpoint ready",
             "failed": "Stage failed", "interrupted": "Interrupted or outcome unknown"}.get(state["state"], "Unknown")
 
@@ -51,7 +53,7 @@ def render_factory(app, project_id, run_id, base_css):
                        for run in panel.list_runs(project_id))
         history = rows or "<li>No builds yet. Start one from the brief above.</li>"
         body = heading + f"""
-        <p class="muted">Experimental direct build: describe your game and add optional reference files. This path does not run the creative review or require concept approval. For the first playable, follow the <a href="https://github.com/Sinnay-p/game-studio-x/blob/main/docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff">guided creative workflow</a> until those actions are available here.</p>
+        <p class="muted">Experimental direct build: describe your game and add optional reference files. This path does not run the creative review or require concept approval. For the first playable, follow the <a href="{e("/creative?" + urlencode({"project": project_id}))}">guided creative workflow</a> instead.</p>
         <section><h2>Start a build</h2><p>{e(panel.description)}</p>
         <form action="/factory/start" method="post" enctype="multipart/form-data">{app.hidden(project_id)}<input type="hidden" name="nonce" value="{e(panel.issue_nonce(project_id))}">
         <fieldset {"disabled" if disabled else ""} style="border:0;padding:0;margin:0;min-width:0">
