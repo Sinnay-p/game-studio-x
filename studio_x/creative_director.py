@@ -29,7 +29,7 @@ def _text(value: Any) -> bool:
 
 
 def _canonical(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, ensure_ascii=True,
+    return json.dumps(value, sort_keys=True, ensure_ascii=False,
                       separators=(",", ":"), allow_nan=False)
 
 
@@ -40,9 +40,10 @@ def _inputs(snapshot: dict) -> dict:
         raise ValueError("Expected idea, reference metadata and effective configuration")
     try:
         serialized = _canonical(snapshot)
-    except (TypeError, ValueError, RecursionError) as exc:
+        size = len(serialized.encode("utf-8"))
+    except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
         raise ValueError("Creative inputs must be finite JSON data") from exc
-    if len(serialized.encode("utf-8")) > _MAX_INPUT_BYTES:
+    if size > _MAX_INPUT_BYTES:
         raise ValueError("Creative inputs exceed byte limit")
     return json.loads(serialized)
 
@@ -88,6 +89,11 @@ def _draft(text: Any) -> dict:
             or not isinstance(draft["recommended"], str)
             or draft["recommended"] not in ids or not _text(draft["rationale"])):
         raise ValueError("Invalid recommendation or option identities")
+    # Reject invalid Unicode scalar values before accepting a draft for review.
+    try:
+        _canonical(draft).encode("utf-8")
+    except UnicodeError as exc:
+        raise ValueError("Invalid UTF-8 creative draft") from exc
     return draft
 
 
