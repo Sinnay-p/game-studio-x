@@ -85,6 +85,60 @@ class CommandCenterTest(unittest.TestCase):
         self.assertIn("Set an estimated per-call budget", page)
         self.assertIsNone(app.factory_panel)
 
+    def test_creative_review_and_exact_decision_without_provider_enabled(self):
+        from unittest.mock import Mock
+        from studio_x.autonomous import Factory
+        from studio_x.creative_session import run_creative, creative_status
+        from studio_x.specialists import CreativeProfiles
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.store.create_project("beta", "Beta", "godot")
+        factory = Factory(self.store)
+        plan = factory.plan("alpha", "Survive waves")
+        planner = Mock()
+        planner.budget = 0.5
+        planner.specialists = CreativeProfiles(Path(__file__).resolve().parents[1])
+        draft = {"options": [
+            {"id": "a", "title": "First <script>", "concept": "Defend", "tradeoffs": "Small"},
+            {"id": "b", "title": "Second", "concept": "Dodge", "tradeoffs": "Simple"}],
+            "recommended": "a", "rationale": "Test the core loop"}
+
+        def complete(stage, prompt, **kwargs):
+            _, profile = planner.specialists.context(stage)
+            result = draft if stage == "creative_proposal" else {
+                "findings": [{"id": "art", "blocking": False, "evidence": "Use a simple palette"}]}
+            return json.dumps(result), {"stage": stage, "specialist": profile,
+                "process_status": "succeeded", "exit_code": 0, "estimated_cost_usd": 0.02}
+
+        planner.complete.side_effect = complete
+        result = run_creative(factory, "alpha", plan["id"], {"engine": "godot"},
+                              planner, authorized=True)
+        path = "/creative?project=alpha&run=" + plan["id"]
+        self.assertIn("Creative sessions", self.request(path="/?project=alpha")[2])
+        self.assertIn(plan["id"], self.request(path="/creative?project=alpha")[2])
+        status, _, page = self.request(path=path)
+        self.assertEqual(status, 200)
+        self.assertIn("First &lt;script&gt;", page)
+        self.assertNotIn("First <script>", page)
+        self.assertIn("Use a simple palette", page)
+        self.assertIn("Approve selected concept", page)
+        self.assertEqual(self.request(path=path.replace("alpha", "beta"))[0], 400)
+        fields = {"csrf": self.token(), "project_id": "alpha", "run_id": plan["id"],
+                  "session_sha256": result["session_sha256"], "decision": "approve", "option_id": "b"}
+        self.assertEqual(self.request("POST", "/creative/decide", fields,
+                                      {"Origin": "https://example.com"})[0], 403)
+        self.assertEqual(self.request("POST", "/creative/decide",
+                                      {**fields, "csrf": "wrong"})[0], 403)
+        self.assertEqual(self.request("POST", "/creative/decide",
+                                      {**fields, "session_sha256": "0" * 64})[0], 400)
+        status, headers, _ = self.request("POST", "/creative/decide", fields)
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], path)
+        self.assertEqual(creative_status(factory, "alpha", plan["id"])["selected_option"], "b")
+        self.assertIn("Concept approved", self.request(path=path)[2])
+        self.assertEqual(self.request("POST", "/creative/decide", fields)[0], 400)
+        self.assertEqual(factory.status("alpha", plan["id"])["state"], "planned")
+        self.assertEqual(planner.complete.call_count, 2)
+
     def test_autonomous_factory_is_opt_in_and_scoped(self):
         from test_factory_panel import multipart
         self.store.create_project("alpha", "Alpha", "godot")

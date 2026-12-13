@@ -1,0 +1,118 @@
+"""Local creative decision surface; all decisions use the existing session API."""
+from html import escape
+from urllib.parse import urlencode
+
+from studio_x.autonomous import Factory
+from studio_x.creative_session import creative_status, decide_creative
+from studio_x.factory_panel import list_factory_runs
+
+
+def e(value):
+    return escape(str(value), quote=True)
+
+
+def creative_url(project_id, run_id=None):
+    query = {"project": project_id}
+    if run_id is not None:
+        query["run"] = run_id
+    return "/creative?" + urlencode(query)
+
+
+def creative_decision(app, project_id, fields):
+    required = {"project_id", "run_id", "session_sha256", "decision"}
+    if set(fields) not in (required, required | {"option_id"}):
+        raise ValueError("Invalid creative decision form")
+    if app.store.get_project(project_id)["engine"] != "godot":
+        raise ValueError("Creative sessions require a Godot project")
+    try:
+        decide_creative(Factory(app.store), project_id, fields["run_id"],
+                        expected_session_sha256=fields["session_sha256"],
+                        decision=fields["decision"], option_id=fields.get("option_id"))
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise ValueError("Decision not recorded. Refresh the session and check its current review and owner.") from exc
+    return creative_url(project_id, fields["run_id"])
+
+
+def render_creative(app, project_id, run_id, css):
+    project = app.store.get_project(project_id)
+    if project["engine"] != "godot":
+        raise ValueError("Creative sessions require a Godot project")
+    factory = Factory(app.store)
+    back = "/?" + urlencode({"project": project_id})
+    history = creative_url(project_id)
+    body = f'<p><a href="{e(back)}">Back to game</a></p><h1>{e(project["title"])} · Creative sessions</h1>'
+    if run_id is None:
+        rows = []
+        for run in list_factory_runs(app.store, project_id):
+            folder, _ = factory._plan(project_id, run)
+            path = folder / "creative"
+            if path.exists() or path.is_symlink():
+                rows.append(f'<li><a href="{e(creative_url(project_id, run))}">Review session {e(run)}</a></li>')
+        body += ('<p>Inspect saved creative sessions and make a concept decision. No provider calls are made here.</p>'
+                 + ('<ul class="steps">' + "".join(rows) + '</ul>' if rows else
+                    '<p>No creative sessions recorded yet. Start an authorized creative session using the runbook.</p>'))
+    else:
+        status = creative_status(factory, project_id, run_id)
+        phase = status["phase"]
+        labels = {"not_started": "Not started", "awaiting_decision": "Ready for concept decision",
+                  "round_limit_reached": "Blocked — review limit reached", "approved": "Concept approved",
+                  "pivoted": "Concept rejected — pivot", "stopped": "Creative session stopped",
+                  "reconciliation_required": "In progress or outcome unknown"}
+        body += f'<p><a href="{e(history)}">All creative sessions</a></p><p role="status"><strong>{e(labels.get(phase, phase))}</strong></p>'
+        body += '<p>Concept approval does not authorize production or publication.</p>'
+        if status["draft"] is not None:
+            draft = status["draft"]
+            body += '<section><h2>Game concepts</h2>'
+            for option in draft["options"]:
+                marks = []
+                if option["id"] == draft["recommended"]:
+                    marks.append("Recommended")
+                if option["id"] == status.get("selected_option"):
+                    marks.append("Selected")
+                label = " · ".join(marks)
+                body += (f'<article class="concept"><h3>{e(option["title"])}</h3><small>{e(label)}</small>'
+                         f'<p>{e(option["concept"])}</p><p><strong>Tradeoffs:</strong> {e(option["tradeoffs"])}</p></article>')
+            body += f'<p><strong>Recommendation rationale:</strong> {e(draft["rationale"])}</p></section>'
+            body += '<section><h2>Consolidated review</h2>'
+            if status.get("review_receipt_sha256") is None:
+                body += '<p>Review not recorded for this draft.</p>'
+            elif not status["findings"]:
+                body += '<p>No findings recorded in the current review.</p>'
+            else:
+                body += '<ul class="steps">' + "".join(
+                    f'<li><strong>{"Blocking" if finding["blocking"] else "Advisory"} — {e(finding["id"])}</strong><p>{e(finding["evidence"])}</p></li>'
+                    for finding in status["findings"]) + '</ul>'
+            body += '</section>'
+        receipts = status.get("provider_receipts", [])
+        if receipts:
+            body += f'<section><h2>Provider receipts</h2><p>{len(receipts)} recorded calls. Estimated costs, not invoices.</p><ul class="steps">'
+            for receipt in receipts:
+                cost = receipt.get("estimated_cost_usd")
+                amount = f"${cost:.4f}" if type(cost) in (float, int) else "Unavailable"
+                body += f'<li>{e(receipt.get("stage", "Unknown"))} — {e(amount)}</li>'
+            body += '</ul></section>'
+        if phase in ("awaiting_decision", "round_limit_reached"):
+            hidden = (app.hidden(project_id) +
+                      f'<input type="hidden" name="run_id" value="{e(run_id)}">'
+                      f'<input type="hidden" name="session_sha256" value="{e(status["session_sha256"])}">')
+            body += '<section><h2>Your decision</h2>'
+            if phase == "awaiting_decision":
+                options = "".join(f'<option value="{e(option["id"])}">{e(option["title"])}</option>' for option in status["draft"]["options"])
+                body += (f'<form method="post" action="/creative/decide">{hidden}'
+                         '<input type="hidden" name="decision" value="approve">'
+                         '<div class="field"><label for="selected-concept">Select a concept</label>'
+                         f'<select id="selected-concept" name="option_id" required><option value="" selected disabled>Choose an option</option>{options}</select></div>'
+                         '<button type="submit">Approve selected concept</button></form>')
+            else:
+                body += '<p>Blocking findings remain. Approval is unavailable.</p>'
+            body += (f'<form method="post" action="/creative/decide" class="activity-controls">{hidden}'
+                     '<button name="decision" value="pivot" type="submit">Pivot to a new idea</button>'
+                     '<button name="decision" value="stop" type="submit">Stop session</button></form></section>')
+        elif phase == "approved":
+            body += '<section><h2>Next: prepare production</h2><p>Use the exact approved session digest to hand off to a new private factory plan. Production requires separate authorization.</p></section>'
+        elif phase == "reconciliation_required":
+            body += '<p>Refresh after the running session finishes. If interrupted, inspect the local receipts and reconcile possible charges before starting another run. Do not retry automatically.</p>'
+        if status.get("session_sha256"):
+            body += f'<details><summary>Session digest</summary><pre><code>{e(status["session_sha256"])}</code></pre></details>'
+    body += '<p><a href="https://github.com/Sinnay-p/game-studio-x/blob/main/docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff">First playable UAT runbook</a></p>'
+    return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Creative sessions · Studio X</title><style>{css} .concept{{border-bottom:1px solid var(--line);padding:16px 0;overflow-wrap:anywhere}} .concept p{{white-space:pre-wrap}} main{{overflow-wrap:anywhere}} .activity-controls{{margin-top:16px}}</style></head><body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · creative review</span></header><main>{body}</main></body></html>'

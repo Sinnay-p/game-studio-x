@@ -22,6 +22,10 @@ The current tests exercise the real HTTP workflow and original framework provisi
 
 The home page and each Godot project now show factory prerequisites and the next setup action. Starting with incomplete `--factory-build` configuration keeps the local UI available; the factory remains disabled until a successful restart with valid configuration. Checks distinguish accepted configuration and image preflight from real provider authentication, Godot fixture observations and gameplay. No provider or Docker execution occurs on page refresh. The existing direct build remains experimental; it does not yet include the separate creative session, concept approval or handoff. Use the [first playable UAT runbook](RUN-GUIDE.md#first-playable-uat-agent-handoff) for those steps until the browser integration is complete.
 
+## Creative sessions in the browser
+
+Godot project pages include **Creative sessions**, even without a configured paid provider. The list opens recorded private creative sessions, shows the exact draft, recommended/selected concepts, current review findings and estimated provider receipts. Choose an option explicitly to approve a nonblocking current review, or pivot/stop. A blocked review cannot be approved. The server validates the exact session digest and project, and records the decision using the existing creative session API. No provider calls or production are started. For now, starting the creative session and handing off the approved plan remain operator CLI actions from the first-playable runbook.
+
 ## Browser form troubleshooting
 
 If a previous version shows `Cross-origin actions are not permitted` for a local form, update the checkout, stop the old server with Ctrl+C, restart `./studio ui`, and reload the page to obtain a fresh form token. Use a single loopback address throughout the session (`http://127.0.0.1:8765` or `http://localhost:8765`), without a proxy or tunnel. The same-origin referrer policy preserves native form Origin metadata while suppressing cross-origin referrers. Host, Origin, fetch-site and CSRF checks remain enforced.

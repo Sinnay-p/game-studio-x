@@ -87,6 +87,21 @@ def factory_url(project_id, run_id=None):
     return "/factory?" + urlencode(params)
 
 
+def list_factory_runs(store, project_id):
+    root = store._runs(project_id)
+    entries = []
+    for path in root.glob("factory-*"):
+        try:
+            run_id = _run_id(path.name.removeprefix("factory-"))
+            _directory(path)
+            plan = _read(path / "plan.json")
+            if plan.get("id") == run_id and plan.get("project_id") == project_id:
+                entries.append((plan.get("created_at", ""), run_id))
+        except (OSError, ValueError):
+            continue
+    return [run for _, run in sorted(entries, reverse=True)[:30]]
+
+
 class FactoryPanel:
     """One local worker per server; durable factory receipts remain authoritative."""
     def __init__(self, store, adapter, *, description):
@@ -172,18 +187,7 @@ class FactoryPanel:
             thread.join()
 
     def list_runs(self, project_id):
-        root = self.store._runs(project_id)
-        entries = []
-        for path in root.glob("factory-*"):
-            try:
-                run_id = _run_id(path.name.removeprefix("factory-"))
-                _directory(path)
-                plan = _read(path / "plan.json")
-                if plan.get("id") == run_id and plan.get("project_id") == project_id:
-                    entries.append((plan.get("created_at", ""), run_id))
-            except (OSError, ValueError):
-                continue
-        return [run for _, run in sorted(entries, reverse=True)[:30]]
+        return list_factory_runs(self.store, project_id)
 
     def observe(self, project_id, run_id):
         with self._guard:
