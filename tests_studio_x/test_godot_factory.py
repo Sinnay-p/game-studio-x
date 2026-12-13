@@ -182,6 +182,22 @@ class GodotFactoryTests(unittest.TestCase):
                 self.assertIn("studio_x_player", planner.complete.call_args.args[1])
         self.assertEqual(qa.observe_survival.call_count, 3)
 
+    def test_test_drive_cannot_advance_with_ordinary_adapter(self):
+        from studio_x.autonomous import Factory
+        from studio_x.workspaces import WorkspaceStore, _publish
+        store = WorkspaceStore(self.root / "private")
+        store.create_project("alpha", "Alpha", "godot")
+        factory = Factory(store)
+        plan = factory.plan("alpha", "Survival Arena")
+        _publish(factory._folder("alpha", plan["id"]) / "ui-dispatch.json", {
+            "schema_version": 1, "kind": "autonomous_test_drive",
+            "plan_sha256": plan["sha256"], "settings": {"repair": False}})
+        adapter = unittest.mock.Mock()
+        with self.assertRaisesRegex(ValueError, "original survival QA"):
+            factory.advance("alpha", plan["id"], adapter)
+        adapter.assert_not_called()
+        self.assertEqual(factory.status("alpha", plan["id"])["state"], "planned")
+
     def test_test_drive_can_disable_diagnosed_startup_repair(self):
         from studio_x.godot_factory import FactoryBuild
         from studio_x.workspaces import _publish
