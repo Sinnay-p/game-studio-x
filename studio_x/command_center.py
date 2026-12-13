@@ -487,15 +487,60 @@ def main():
                         help="Opt in to macOS Terminal session dispatch from local UI")
     parser.add_argument("--conversation-viewer", action="store_true",
                         help="Opt in to reading recent local Claude transcript text")
+    parser.add_argument("--factory-build", action="store_true", help="Enable local autonomous builds")
+    parser.add_argument("--factory-godot-image", help="Trusted local Godot image content ID")
+    parser.add_argument("--factory-budget-usd", type=float, help="Estimated Claude budget per call")
+    parser.add_argument("--factory-claude", type=Path, help="Trusted local Claude Code executable")
+    parser.add_argument("--factory-docker-socket", type=Path, default=Path("/var/run/docker.sock"))
+    parser.add_argument("--factory-comfy-workflow", type=Path)
+    parser.add_argument("--factory-comfy-port", type=int, default=8188)
+    parser.add_argument("--factory-reference-images", action="store_true")
     args = parser.parse_args()
+    adapter = description = None
+    if args.factory_build:
+        try:
+            from studio_x.claude_factory import ClaudePlanner
+            from studio_x.godot_factory import GodotQA, FactoryBuild
+            from studio_x.specialists import SpecialistProfiles, SpecialistReview
+            from studio_x.pixel_assets import PixelAssets
+            if args.factory_godot_image is None or args.factory_budget_usd is None:
+                raise ValueError("Factory requires an explicit Godot image and estimated budget.")
+            if args.factory_reference_images and args.factory_comfy_workflow is None:
+                raise ValueError("Reference images require a configured ComfyUI workflow.")
+            executable = args.factory_claude or shutil.which("claude")
+            if not executable:
+                raise ValueError("Claude Code executable is required.")
+            planner = ClaudePlanner(Path(executable), os.environ.get("ANTHROPIC_API_KEY", ""),
+                                    args.factory_budget_usd, specialists=SpecialistProfiles(args.checkout))
+            qa = GodotQA(args.factory_godot_image, args.factory_docker_socket)
+            qa.preflight()
+            provider = PixelAssets(planner)
+            label = "AI-guided pixel sprites and sound effects"
+            if args.factory_comfy_workflow:
+                from studio_x.comfy_assets import ComfyAssets
+                provider = ComfyAssets(args.factory_comfy_workflow, port=args.factory_comfy_port,
+                                       reference_images=args.factory_reference_images)
+                label = "Local ComfyUI images" + (" with reference-image upload" if args.factory_reference_images else "")
+            adapter = FactoryBuild(planner, qa, provider, SpecialistReview(planner))
+            description = (f"{label}. Claude specialist roles enabled. Estimated budget per Claude call: "
+                           f"${args.factory_budget_usd:.2f}; up to six calls, not a hard billing cap. "
+                           "Game idea, planning text and asset metadata are sent to Claude. "
+                           "Local providers may have separate costs.")
+        except (ValueError, OSError):
+            parser.exit(2, "Factory configuration invalid. Check Claude, API key, budget, Godot image and local provider.\n")
     with make_server(args.root, args.checkout, port=args.port,
                      native_terminal=args.native_terminal,
                      conversation_viewer=args.conversation_viewer) as server:
+        if adapter is not None:
+            server.app.enable_factory(adapter, description)
         print(f"Studio X: http://127.0.0.1:{server.server_address[1]}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            if server.app.factory_panel is not None:
+                server.app.factory_panel.join()
 
 
 if __name__ == "__main__":
