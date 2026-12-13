@@ -226,16 +226,21 @@ def game_manifest(request):
     return root, game, names
 
 
-# Only this constant command can run. All generated game files remain untrusted.
+# Only controller-owned constant commands can run. Generated files remain untrusted.
 SMOKE = ("set -eu; mkdir /tmp/game; cp -R /input/. /tmp/game/; "
          "/usr/local/bin/godot --headless --path /tmp/game --editor --import; "
          "/usr/local/bin/godot --headless --path /tmp/game --quit-after 120; "
          "printf '\\nSTUDIO_X_SMOKE_COMPLETE\\n'")
+SURVIVAL_SMOKE = ("set -eu; mkdir /tmp/game; cp -R /input/game/. /tmp/game/; "
+                  "/usr/local/bin/godot --headless --path /tmp/game --editor --import; "
+                  "/usr/local/bin/godot --headless --path /tmp/game --fixed-fps 60 "
+                  "--script /input/observer.gd --quit-after 12000; "
+                  "printf '\\nSTUDIO_X_OBSERVER_COMPLETE\\n'")
 TMPFS = "/tmp:rw,nosuid,nodev,noexec,size=512m"
 
 
 class GodotQA:
-    """Trusted local Godot 4 image with fixed binary; offline startup smoke only."""
+    """Trusted local Godot 4 image; offline startup and opt-in survival observation."""
     def __init__(self, image_id, socket=Path("/var/run/docker.sock"), timeout=180):
         if not isinstance(image_id, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
             raise ValueError("Provide trusted local Godot image content ID")
@@ -266,7 +271,7 @@ class GodotQA:
         if result.status != "succeeded" or result.stdout.decode("ascii").strip() != self.image_id:
             raise ValueError("Trusted local Godot image not found")
 
-    def _inspect(self, result, mount, uid):
+    def _inspect(self, result, mount, uid, *, command=SMOKE):
         if result.status != "succeeded":
             raise ValueError("Could not inspect QA container")
         data = json.loads(result.stdout)
@@ -286,7 +291,7 @@ class GodotQA:
                 or (host.get("LogConfig") or {}).get("Type") != "none"
                 or host.get("IpcMode") == "host" or config.get("User") != uid
                 or config.get("WorkingDir") != "/tmp" or config.get("Entrypoint") != ["/bin/sh"]
-                or config.get("Cmd") != ["-c", SMOKE]
+                or config.get("Cmd") != ["-c", command]
                 or len(bind) != 1 or bind[0].get("Type") != "bind" or bind[0].get("RW") is not False
                 or Path(bind[0].get("Source", "")).resolve() != mount.resolve()
                 or any(m.get("Destination") not in ("/input", "/tmp")
@@ -296,11 +301,17 @@ class GodotQA:
                     set(host["Tmpfs"]["/tmp"].split(",")))):
             raise ValueError("QA isolation settings mismatch")
 
-    def __call__(self, stage, request, output):
-        if stage != "qa" or os.name != "posix" or os.getuid() == 0:
+    def _run_candidate(self, request, *, seed=None):
+        if os.name != "posix" or os.getuid() == 0:
             raise ValueError("QA requires a non-root POSIX operator")
+        from studio_x.survival_observer import SURVIVAL_HARNESS
         root, game, names = game_manifest(request)
-        manifest_hash = _digest(root / "manifest.json")
+        manifest_path = _regular(root, "manifest.json")
+        manifest_hash = _digest(manifest_path)
+        entries = {entry["path"]: entry for entry in _read(manifest_path)["files"]}
+        if set(entries) != set(names) or _digest(manifest_path) != manifest_hash:
+            raise ValueError("Candidate manifest changed during staging")
+        command = SMOKE if seed is None else SURVIVAL_SMOKE
         uid = f"{os.getuid()}:{os.getgid()}"
         container = "studio-x-godot-" + uuid4().hex
         with tempfile.TemporaryDirectory(prefix="studio-x-godot-") as temp:
@@ -309,28 +320,66 @@ class GodotQA:
             mount.mkdir(mode=0o700)
             if "," in str(mount):
                 raise ValueError("Unsupported QA mount path")
+            game_mount = mount if seed is None else mount / "game"
             for name in names:
-                dest = mount / name
+                dest = game_mount / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(_regular(game, name), dest)
+                if (dest.stat().st_size != entries[name]["bytes"]
+                        or _digest(dest) != entries[name]["sha256"]):
+                    raise ValueError("Candidate changed during staging")
+            if _digest(manifest_path) != manifest_hash:
+                raise ValueError("Candidate manifest changed during staging")
+            if seed is not None:
+                (mount / "observer.gd").write_text(SURVIVAL_HARNESS, encoding="utf-8")
+                (mount / "seed.txt").write_text(str(seed), encoding="ascii")
             args = ["create", "--pull=never", "--name", container, "--network=none",
                     "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges=true",
                     "--pids-limit=128", "--memory=1g", "--memory-swap=1g", "--cpus=2",
                     "--user", uid, "--env", "HOME=/tmp", "--log-driver=none", "--tmpfs", TMPFS,
                     "--mount", f"type=bind,src={mount},dst=/input,readonly", "--workdir", "/tmp",
-                    "--entrypoint", "/bin/sh", self.image_id, "-c", SMOKE]
+                    "--entrypoint", "/bin/sh", self.image_id, "-c", command]
             created = False
             try:
                 result = self._docker(args, work)
                 if result.status != "succeeded":
                     raise ValueError("Godot QA container creation failed")
                 created = True
-                self._inspect(self._docker(["inspect", container], work), mount, uid)
+                self._inspect(self._docker(["inspect", container], work), mount, uid, command=command)
                 result = self._docker(["start", "-a", container], work, self.policy)
             finally:
                 cleanup = self._docker(["rm", "-f", container], work)
                 if cleanup.status != "succeeded" and (created or b"No such container" not in cleanup.stderr):
                     raise ValueError("QA container cleanup not confirmed: " + container)
+        return result, manifest_hash
+
+    def observe_survival(self, request, output, *, seed=42):
+        """Collect advisory observations from an exact candidate, never on the host.
+
+        Caller explicitly selects the candidate via the vertical_slice output
+        and supplies a fresh private output directory. Packaging is unchanged.
+        """
+        from studio_x.survival_observer import SURVIVAL_HARNESS, assess_observer_output
+        if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
+            raise ValueError("Expected an unsigned 32-bit scenario seed")
+        output = _directory(Path(output))
+        if any(output.iterdir()):
+            raise ValueError("Observer requires an empty output directory")
+        result, manifest_hash = self._run_candidate(request, seed=seed)
+        evidence = assess_observer_output(result, expected_seed=seed)
+        evidence.update({"manifest_sha256": manifest_hash, "requested_seed": seed,
+                         "harness_sha256": hashlib.sha256(SURVIVAL_HARNESS.encode("utf-8")).hexdigest(),
+                         "image_id": self.image_id, "process_status": result.status,
+                         "exit_code": result.exit_code, "container_removed": True})
+        (output / "gameplay-observation.log").write_bytes(result.stdout + b"\n" + result.stderr)
+        _publish(output / "gameplay-observation.json", evidence)
+        return {"status": evidence["status"],
+                "artifacts": ["gameplay-observation.json", "gameplay-observation.log"]}
+
+    def __call__(self, stage, request, output):
+        if stage != "qa":
+            raise ValueError("Expected QA stage")
+        result, manifest_hash = self._run_candidate(request)
         ok = self.clean_result(result)
         _publish(output / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke",
                  "status": "succeeded" if ok else "failed", "manifest_sha256": manifest_hash,

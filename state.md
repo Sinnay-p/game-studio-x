@@ -10,7 +10,7 @@ Use a small original 2D side-view survival/defense game as the first private val
 
 ## Current baseline
 
-Main observed at 8c5ea2c425d74b012195473f3073574ea331aaf6; PRs #26–#29 merged after successful push and PR CI. PR #29 also had a clean exact-head Codex review. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
+Main observed at bf9fef8f8568e66872a7e6898f4382d69045e441; PRs #26–#30 merged. #29 and #30 had clean exact-head Codex review; #30 push/PR checks #275/#276 and merged-main checks #277 passed. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
 
 | Milestone | Evidence/status |
 |---|---|
@@ -25,9 +25,10 @@ Main observed at 8c5ea2c425d74b012195473f3073574ea331aaf6; PRs #26–#29 merged 
 ## Active work
 
 - F2 first slice: #29 merged; pure deterministic survival trace evaluator and synthetic regression tests passed CI. A matching trace is not verified gameplay.
-- Priority corrective branch: studio-x/fix-repair-evidence. A historical unresolved P2 finding in #20 identified AI repair calls on infrastructure failure. This branch requires an observed engine banner and explicit source-error diagnostics before repair, with regression cases. CI/review must be checked before merging, then reply to and resolve the original #20 review thread (4900748027).
+- #30 merged at bf9fef8f8568e66872a7e6898f4382d69045e441; historical P2 in #20 (4900748027) replied to and resolved after main CI passed.
 - #24's historical P2 fixture finding was corrected by merged #25; verified CI and current fixtures, replied and resolved.
-- Next F2 slice: studio-x/survival-observer-v1, last observed test-only commit aa8dc273b532e9fce25202af149e9f498af59262. Finish the observer result contract and isolated runtime integration after the corrective PR; synchronize with current main and preserve the fix. Do not create another conflicting branch or treat the test-only branch as complete.
+- Active F2: [PR #31](https://github.com/Sinnay-p/game-studio-x/pull/31), branch studio-x/survival-observer-v1, implementation/docs snapshot e5f512596228ee1e83c62e2b2821ae4a071dd61c before this handoff. Test-first red at aa8dc273 (CI #271: missing module), parser green at 58f3f92 (CI #278). Integrated current main without force push. Observer runner, seed/manifest binding, fixed GDScript harness and mocked transport regression cases implemented; full exact-head CI/review pending. No actual Godot run or gameplay certification.
+- Next: verify/fix #31 exact-head CI and material review findings, then validate the controller harness with a trusted isolated Godot fixture (positive and negative input/state scenarios), including real engine parsing and timing. Integrate the validated observer into automatic QA and candidate selection before F3 balance; keep F4 visual QA and F5 export dependency-ordered. Do not execute private or untrusted game code on the host. No provider spending.
 - Overnight continuation: six finite hourly scheduled runs, each rechecks current main, open PRs, CI and reviews. No provider spending or private game execution authorized.
 
 ## Remaining implementation, in dependency order
