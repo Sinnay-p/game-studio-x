@@ -14,6 +14,18 @@ The plan command snapshots references and hashes them. Rights remain unverified.
 
 The process adapter uses the existing bounded runtime: timeout 1–300 seconds per stage, maximum 1 MB combined process output, restricted environment and temporary HOME. It is for trusted executables only, not a filesystem sandbox. The generic process adapter does not enable credentials or live Claude on its own. A separate opt-in Claude planning pilot below handles two text-only stages. No MCP tools are enabled; optional asset generation is described below. The optional full build below runs Godot only in an explicitly selected offline container. Process receipts and artifact existence do not certify a playable game. Publishing remains disabled.
 
+## Private creative session (opt-in)
+
+Use an existing, unstarted factory plan. Prepare a private JSON file with the effective creative configuration (no credentials or secrets). The local CLI uses the existing workspace root and factory run ID.
+
+```sh
+uv run --locked python -m studio_x.creative_session --root /absolute/private/workspace run PROJECT_ID RUN_ID --config /private/config.json --claude "$(command -v claude)" --budget-usd 0.50 --authorize-provider
+uv run --locked python -m studio_x.creative_session --root /absolute/private/workspace status PROJECT_ID RUN_ID
+uv run --locked python -m studio_x.creative_session --root /absolute/private/workspace decide PROJECT_ID RUN_ID --session-sha256 REVIEWED_SESSION_SHA --decision approve --option-id OPTION_ID
+```
+
+These are explicit local operator commands, not automatic production. Authorization sends idea, reference metadata (not image bytes), and configuration to the trusted Claude provider. Each call has an estimated budget; at most four calls (proposal, review, optional revision and second review), so a 0.50 USD per-call estimate allows up to 2 USD estimated total; this is not an invoice cap. Use a provider-side spending limit. The runner stops at a human choice or the review-round limit. Status exposes provider receipts and the exact reviewed session digest. Approval selects a concept only; pivot and stop are also available. A failed/interrupted session stays claimed and requires manual reconciliation before starting a new plan; no automatic replay or retry. A further human-requested revision after a nonblocking review is not exposed by this one-shot CLI. Existing factory commands are unchanged; concept-to-build handoff and production authorization are separate steps. No gameplay or rights verification is implied.
+
 ## Claude Code planning pilot
 
 Install a trusted native Claude Code executable supporting the documented `--bare`, `--tools`, `--max-budget-usd` and `--no-session-persistence` flags. See https://code.claude.com/docs/en/cli-reference. Use a dedicated API key with a provider-side spending limit; configure it in your local environment (never commit it or include it in the command line). The ordinary interactive subscription session is not reused.
