@@ -223,6 +223,65 @@ class CommandCenterTest(unittest.TestCase):
         self.assertNotIn("Start Production", self.request(path=path)[2])
         self.assertEqual(self.request("POST", "/creative/production", fields)[0], 400)
 
+    def test_checkpoint_recovery_guidance_never_replays_a_stage(self):
+        from studio_x.autonomous import Factory
+        from studio_x.workspaces import _publish
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.store.create_project("beta", "Beta", "godot")
+        factory = Factory(self.store)
+        calls = []
+
+        def adapter(stage, request, output):
+            calls.append(stage)
+            (output / "evidence.txt").write_text("fixture")
+            return {"status": "succeeded", "artifacts": ["evidence.txt"]}
+
+        self.server.app.enable_factory(adapter, "Fixture production")
+        plan = factory.plan("alpha", "Survive waves")
+        run = plan["id"]
+        page_path = "/factory?project=alpha&run=" + run
+
+        def page():
+            status, _, body = self.request(path=page_path)
+            self.assertEqual(status, 200)
+            return body
+
+        self.assertNotIn("./studio factory continue-build", page())
+        folder = factory._folder("alpha", run)
+        _publish(folder / "ui-dispatch.json", {"schema_version": 1, "kind": "local_browser"})
+        self.assertIn("Do not restart this dispatch", page())
+        self.assertNotIn("./studio factory continue-build", page())
+        self.assertEqual(calls, [])
+        factory.advance("alpha", run, adapter)
+        ready = page()
+        self.assertIn("Verified checkpoint available", ready)
+        self.assertIn("Art direction &amp; assets", ready)
+        self.assertIn("./studio factory status alpha " + run, ready)
+        self.assertIn("./studio factory continue-build alpha " + run, ready)
+        self.assertIn("--specialists --pixel-assets", ready)
+        self.assertIn("original provider configuration", ready)
+        self.assertEqual(calls, ["design"])
+        self.assertEqual(self.request(path=page_path.replace("alpha", "beta"))[0], 400)
+
+        def interrupted(stage, request, output):
+            calls.append(stage)
+            raise RuntimeError("interrupted fixture")
+
+        with self.assertRaises(RuntimeError):
+            factory.advance("alpha", run, interrupted)
+        blocked = page()
+        self.assertIn("Unresolved stage claim", blocked)
+        self.assertNotIn("./studio factory continue-build", blocked)
+        self.assertEqual(calls, ["design", "asset_plan"])
+
+        failed = factory.plan("alpha", "Failed fixture")
+        def fail(stage, request, output):
+            return {"status": "failed", "artifacts": []}
+        factory.advance("alpha", failed["id"], fail)
+        _, _, failed_page = self.request(path="/factory?project=alpha&run=" + failed["id"])
+        self.assertIn("Stage failure requires inspection", failed_page)
+        self.assertNotIn("./studio factory continue-build", failed_page)
+
     def test_creative_intake_is_private_and_does_not_start_provider(self):
         from test_factory_panel import multipart
         from studio_x.autonomous import Factory
