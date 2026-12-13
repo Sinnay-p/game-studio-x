@@ -15,7 +15,9 @@ from studio_x.creative_contract import advance, session_status, start_session
 from studio_x.evidence import _hash
 from studio_x.specialists import CreativeProfiles
 
-_MAX_INPUT_BYTES = 64000
+# Reserve room for two 24 KB responses, up to 16 KB specialist guidance,
+# and task framing within ClaudePlanner's 100 KB combined prompt limit.
+_MAX_INPUT_BYTES = 32000
 _MAX_OUTPUT_BYTES = 24000
 
 
@@ -66,11 +68,15 @@ def _unique_pairs(pairs):
 
 
 def _decode(text: Any) -> dict:
-    if not isinstance(text, str) or len(text.encode("utf-8")) > _MAX_OUTPUT_BYTES:
-        raise ValueError("Missing or oversized creative response")
     try:
-        return json.loads(text, object_pairs_hook=_unique_pairs)
-    except (ValueError, RecursionError) as exc:
+        if not isinstance(text, str) or len(text.encode("utf-8")) > _MAX_OUTPUT_BYTES:
+            raise ValueError("Missing or oversized creative response")
+        result = json.loads(text, object_pairs_hook=_unique_pairs)
+        # All accepted responses must remain valid, bounded UTF-8 prompt data.
+        if len(_canonical(result).encode("utf-8")) > _MAX_OUTPUT_BYTES:
+            raise ValueError("Oversized normalized creative response")
+        return result
+    except (ValueError, UnicodeError, RecursionError) as exc:
         raise ValueError("Invalid creative response JSON") from exc
 
 
@@ -89,11 +95,6 @@ def _draft(text: Any) -> dict:
             or not isinstance(draft["recommended"], str)
             or draft["recommended"] not in ids or not _text(draft["rationale"])):
         raise ValueError("Invalid recommendation or option identities")
-    # Reject invalid Unicode scalar values before accepting a draft for review.
-    try:
-        _canonical(draft).encode("utf-8")
-    except UnicodeError as exc:
-        raise ValueError("Invalid UTF-8 creative draft") from exc
     return draft
 
 
