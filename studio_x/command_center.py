@@ -21,7 +21,7 @@ from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
 from studio_x.factory_panel import FactoryPanel, MAX_BODY, factory_url, parse_intake
 from studio_x.factory_view import render_factory, state_label
-from studio_x.creative_view import creative_url, render_creative, creative_decision, creative_handoff, creative_intake
+from studio_x.creative_view import creative_url, render_creative, creative_decision, creative_handoff, creative_intake, creative_start
 from studio_x.factory_client import FACTORY_SCRIPT
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
@@ -299,6 +299,8 @@ uv run --locked python -m tests_live_studio_x.survival_fixture --godot-image "$G
         pid = _project_id(fields.get("project_id"))
         if route == "/creative/decide":
             return creative_decision(self, pid, fields)
+        if route == "/creative/start":
+            return creative_start(self, pid, fields)
         if route == "/creative/handoff":
             return creative_handoff(self, pid, fields)
         if route == "/create":
@@ -521,7 +523,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, "Cross-origin actions are not permitted.")
         if self.path in ("/factory/start", "/creative/intake"):
             return self._start_factory()
-        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide", "/creative/handoff"):
+        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide", "/creative/handoff", "/creative/start"):
             return self._error(404, "Action not found.")
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
             return self._error(415, "Expected a local form submission.")
@@ -567,8 +569,11 @@ def main():
     parser.add_argument("--factory-comfy-workflow", type=Path)
     parser.add_argument("--factory-comfy-port", type=int, default=8188)
     parser.add_argument("--factory-reference-images", action="store_true")
+    parser.add_argument("--creative-config", type=Path, help="Private effective creative configuration JSON (no secrets)")
+    parser.add_argument("--creative-fixture-output", type=Path, help="Explicitly run the three Godot fixtures into a new private directory before enabling creative execution")
     args = parser.parse_args()
     adapter = description = None
+    creative_planner = creative_config = None
     setup = None
     if args.factory_build:
         setup = [
@@ -624,12 +629,40 @@ def main():
         except (ValueError, OSError):
             # Keep the read-only setup and original studio available; paid actions stay disabled.
             adapter = description = None
+    creative_setup = None
+    if args.creative_config is not None or args.creative_fixture_output is not None:
+        creative_setup = "Creative execution disabled: check factory setup, configuration and fixture results."
+        if adapter is not None and args.creative_config is not None and args.creative_fixture_output is not None:
+            try:
+                from studio_x.specialists import CreativeProfiles
+                from studio_x.workspaces import _outside_git
+                from tests_live_studio_x.survival_fixture import run_cases
+                config_path = args.creative_config.resolve(strict=True)
+                output = args.creative_fixture_output.absolute()
+                _outside_git(config_path)
+                _outside_git(output.resolve())
+                if not config_path.is_file() or config_path.stat().st_size > 32000:
+                    raise ValueError("Invalid creative configuration")
+                config = json.loads(config_path.read_text(encoding="utf-8"))
+                if not isinstance(config, dict):
+                    raise ValueError("Expected effective creative configuration JSON")
+                if run_cases(qa, output):
+                    raise ValueError("Godot fixture expectations failed")
+                creative_planner = ClaudePlanner(Path(executable), os.environ.get("ANTHROPIC_API_KEY", ""),
+                    args.factory_budget_usd, specialists=CreativeProfiles(args.checkout))
+                creative_config = config
+                creative_setup = "Godot fixtures matched during this startup; generated gameplay is not verified."
+            except (ValueError, OSError, KeyError, TypeError):
+                creative_planner = creative_config = None
+        print(creative_setup, flush=True)
     with make_server(args.root, args.checkout, port=args.port,
                      native_terminal=args.native_terminal,
                      conversation_viewer=args.conversation_viewer) as server:
         server.app.factory_setup = setup
         if adapter is not None:
             server.app.enable_factory(adapter, description)
+            if creative_planner is not None:
+                server.app.factory_panel.enable_creative(creative_planner, creative_config)
         print(f"Studio X: http://127.0.0.1:{server.server_address[1]}", flush=True)
         try:
             server.serve_forever()
