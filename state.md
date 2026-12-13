@@ -10,7 +10,7 @@ Use a small original 2D side-view survival/defense game as the first private val
 
 ## Current baseline
 
-Main observed at 1706e40c20770b567f607739c07e4a17998ce0b6; PR #26 merged after successful push and PR CI. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
+Main observed at b15de57c33a2bbee5ff53bed09f7cc922217ef27; PRs #26, #27 and #28 merged after successful push and PR CI. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
 
 | Milestone | Evidence/status |
 |---|---|
@@ -20,14 +20,14 @@ Main observed at 1706e40c20770b567f607739c07e4a17998ce0b6; PR #26 merged after s
 | Reference-aware local ComfyUI | #22 merged, CI passed; operator workflow and live validation required |
 | Specialist profiles and advisory QA | #24 merged, #25 fixture correction passed; not native subagents |
 | One-click local browser Command Center | #26 merged, both CI runs passed; real provider/engine run and visual inspection pending |
-| Character animation and native SpriteFrames | #27 open at 7d34e04b0ce04db251722f37149ff1cce5330e3e; CI in progress at snapshot; low-fidelity atlas pilot |
+| Character animation and native SpriteFrames | #27 merged, exact-head CI passed; low-fidelity atlas pilot; actual playback pending |
 
 ## Active work
 
-- Branch: studio-x/character-animation-v1; [PR #27](https://github.com/Sinnay-p/game-studio-x/pull/27).
-- Goal: validated character animation specs, consistent per-character palette and frame size, named clips, PNG atlases, deterministic Godot SpriteFrames resources, immutable reuse on repair.
-- Exit gate: exact-head regression CI green; inspect source and tests; distinguish generated animation resources from observed Godot import/playback. Do not claim real visual quality from fixtures.
-- Next: reconcile CI failures if any; merge when safe, then begin gameplay validation.
+- Branch: studio-x/gameplay-contract-v1.
+- Goal: first F2 slice — deterministic survival trace schema and assertions for movement, combat, wave advancement, damage, defeat and restart.
+- Current implementation: pure trace evaluator and synthetic regression tests. A matching trace is explicitly NOT verified gameplay. CI not yet observed for this branch.
+- Next: check exact-head CI and review, merge when green, then integrate an independent bounded Godot observer that injects actual inputs and collects scene observations. Do not trust model-authored success markers as gameplay certification.
 
 ## Remaining implementation, in dependency order
 
