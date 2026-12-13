@@ -21,7 +21,7 @@ from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
 from studio_x.factory_panel import FactoryPanel, MAX_BODY, factory_url, parse_intake
 from studio_x.factory_view import render_factory, state_label
-from studio_x.creative_view import creative_url, render_creative, creative_decision, creative_handoff, creative_intake, creative_start
+from studio_x.creative_view import creative_url, render_creative, creative_decision, creative_handoff, creative_intake, creative_start, creative_production
 from studio_x.factory_client import FACTORY_SCRIPT
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
@@ -307,6 +307,8 @@ class CommandCenter:
             return creative_decision(self, pid, fields)
         if route == "/creative/start":
             return creative_start(self, pid, fields)
+        if route == "/creative/production":
+            return creative_production(self, pid, fields)
         if route == "/creative/handoff":
             return creative_handoff(self, pid, fields)
         if route == "/create":
@@ -529,7 +531,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, "Cross-origin actions are not permitted.")
         if self.path in ("/factory/start", "/creative/intake"):
             return self._start_factory()
-        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide", "/creative/handoff", "/creative/start"):
+        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide", "/creative/handoff", "/creative/start", "/creative/production"):
             return self._error(404, "Action not found.")
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
             return self._error(415, "Expected a local form submission.")
