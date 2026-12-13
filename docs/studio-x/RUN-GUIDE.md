@@ -36,6 +36,12 @@ The operator must supply or approve the following, rather than the agent downloa
 
 If a prerequisite is unavailable, mark the step blocked; do not replace Docker with direct host execution or run a paid session to work around it. Record the missing item, owner and next action.
 
+### Autonomous test drive (fixed scope)
+
+For a first small exercise, use the same local setup command and fixture gate in the guided browser section below. Create a private Godot project, set Execution settings to Autonomous and choose the startup repair preference. Save settings, read the Survival Arena brief and maximum six-call estimated budget, complete applicable upstream approvals, and explicitly authorize Start Autonomous Test Drive. Do not select or upload external assets for this preset. Manual and Guided remain available as preferred workflows.
+
+The test drive runs the existing factory stages, local pixel/audio provider, startup QA and the isolated survival_v1 observer with seed 42. A mismatched or missing observation stops before packaging; the optional one-repair policy applies only to diagnosed startup faults. Review the actual receipt-bound observation and source candidate, then do a safe human playtest. Do not interpret a matching trace as gameplay certification, commercial rights or an exported executable. Desktop export is not implemented. Ordinary CLI continuation cannot downgrade the test-drive QA policy; reconcile any interrupted claim before considering a separately authorized new attempt. No live result is claimed until this is run on the trusted local environment.
+
 ### Preferred guided browser workflow
 
 With the operator's approved private configuration, trusted installed editor image, Docker socket and budget, start the UI using a fresh evidence directory whose parent exists outside Git checkouts:
