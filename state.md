@@ -2,6 +2,10 @@
 
 Last verified: 2026-12-13 (Europe/Athens). This is a handoff, not proof of runtime quality. Refresh against GitHub main, open PRs and exact-head CI before acting; repository evidence takes precedence over this snapshot.
 
+## Near-term execution priority
+
+Follow the [First Game Production roadmap](docs/studio-x/FIRST-GAME-ROADMAP.md) for the next dependency-ready implementation slice and the progress implementation protocol. Reconcile this handoff with current GitHub PRs before acting; a blocked live-engine prerequisite does not block the explicitly independent G2 creative-contract work. Preserve concurrent fixture-PR state updates.
+
 ## Product we are building
 
 A local-first autonomous game factory, not a new game engine. Give it a game idea and authorized base assets in the Command Center, choose configured providers, authorize the budget and press Start. The factory should plan, generate consistent assets, implement a native Godot game, test actual gameplay and visuals, repair bounded failures, and deliver an inspectable playable local build with its source and evidence. Human intervention should normally be limited to initial direction, provider/cost permissions, final playtest and separate publication approval.
