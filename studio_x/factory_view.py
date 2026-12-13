@@ -53,7 +53,7 @@ def render_factory(app, project_id, run_id, base_css):
         body = heading + f"""
         <p class="muted">Describe your game and add optional reference files. The factory works through five stages without manual prompts.</p>
         <section><h2>Start a build</h2><p>{e(panel.description)}</p>
-        <form action="/factory/start" method="post" enctype="multipart/form-data">{app.hidden(project_id)}
+        <form action="/factory/start" method="post" enctype="multipart/form-data">{app.hidden(project_id)}<input type="hidden" name="nonce" value="{e(panel.issue_nonce(project_id))}">
         <fieldset {"disabled" if disabled else ""} style="border:0;padding:0;margin:0;min-width:0">
         <div class="field"><label for="factory-idea">Game idea</label><textarea id="factory-idea" name="idea" required maxlength="16000" placeholder="A side-view survival game with escalating enemy waves, a hero and a unique ultimate."></textarea></div>
         <div class="field"><label for="factory-assets">Base assets (optional)</label><input id="factory-assets" name="assets" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.wav,.ogg" aria-describedby="asset-help"><small id="asset-help">Select up to 24 media files. 8 MiB each, 32 MiB combined. References are copied to the private workspace.</small></div>
