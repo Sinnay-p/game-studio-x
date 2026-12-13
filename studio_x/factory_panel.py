@@ -13,6 +13,7 @@ from studio_x.autonomous import Factory, _regular
 from studio_x.creative_session import (_claim_creative, _execute_claimed_creative,
                                        prepared_creative_plan)
 from studio_x.session import interactive_session_lock
+from studio_x.execution_settings import execution_settings, TEST_DRIVE_BRIEF, TEST_DRIVE_ID
 from studio_x.workspaces import _directory, _publish, _read, _run_id
 
 MAX_UPLOAD = 32 * 1024 * 1024
@@ -129,6 +130,42 @@ class FactoryPanel:
         self.creative_planner = None
         self.creative_config = None
         self._creative_active = False
+        self.test_drive_adapter = None
+
+    def enable_test_drive(self, adapter_factory):
+        """Trusted local startup configuration; never accepted from HTTP."""
+        self.test_drive_adapter = adapter_factory
+
+    def start_test_drive(self, project_id, nonce):
+        with self._guard:
+            if self.creative_planner is None or self.test_drive_adapter is None:
+                raise ValueError("Test drive requires successful local fixture setup.")
+            if self._active is not None:
+                raise ValueError("A local factory or creative worker is already active.")
+            lock = interactive_session_lock(self.store, project_id)
+            lock.__enter__()
+            try:
+                settings = execution_settings(self.store, project_id)
+                scope = ("test_drive", project_id, settings["revision"], TEST_DRIVE_ID)
+                if settings["mode"] != "autonomous" or self._nonces.get(nonce) != scope:
+                    raise ValueError("Test drive form expired or settings changed.")
+                adapter = self.test_drive_adapter(settings["repair"])
+                del self._nonces[nonce]
+                plan = self.factory.plan(project_id, TEST_DRIVE_BRIEF)
+                run_id = plan["id"]
+                self._dispatch_build(project_id, run_id, lock, {
+                    "schema_version": 1, "kind": "autonomous_test_drive",
+                    "scenario": TEST_DRIVE_ID, "settings": settings,
+                    "plan_sha256": plan["sha256"], "production_authorized": True,
+                    "publication_authorized": False,
+                    "operator_confirmed_required_approvals": True,
+                    "estimated_budget_per_call_usd": self.creative_planner.budget,
+                }, adapter=adapter)
+                return run_id
+            except BaseException:
+                self._active = None
+                lock.__exit__(None, None, None)
+                raise
 
     def enable_creative(self, planner, config):
         """Trusted startup configuration only, after the operator's G0 gate."""
@@ -258,19 +295,19 @@ class FactoryPanel:
                 raise
             return run_id
 
-    def _dispatch_build(self, project_id, run_id, lock, dispatch):
+    def _dispatch_build(self, project_id, run_id, lock, dispatch, *, adapter=None):
         """Caller holds the worker guard and project lock."""
         folder = self.factory._folder(project_id, run_id)
         _publish(folder / "ui-dispatch.json", dispatch)
         self._active = (project_id, run_id)
-        self._thread = threading.Thread(target=self._execute, args=(project_id, run_id, lock),
+        self._thread = threading.Thread(target=self._execute, args=(project_id, run_id, lock, self.adapter if adapter is None else adapter),
                                         name="studio-x-factory", daemon=False)
         self._thread.start()
 
-    def _execute(self, project_id, run_id, lock):
+    def _execute(self, project_id, run_id, lock, adapter):
         outcome = "worker_error"
         try:
-            state = self.factory.run(project_id, run_id, self.adapter)
+            state = self.factory.run(project_id, run_id, adapter)
             outcome = state["state"]
         except Exception:
             # Raw exception text may contain private inputs or provider credentials.
@@ -302,8 +339,20 @@ class FactoryPanel:
         outcome = folder / "ui-outcome.json"
         value = _read(outcome).get("outcome") if outcome.exists() or outcome.is_symlink() else None
         dispatch = folder / "ui-dispatch.json"
+        recorded = dispatch.exists() or dispatch.is_symlink()
+        kind = _read(dispatch).get("kind") if recorded else None
+        test_drive = kind == "autonomous_test_drive"
+        observation = None
+        if test_drive and ("qa" in state["completed"] or
+                           state["state"] == "failed" and state["next_stage"] == "qa"):
+            phase = folder / "qa"
+            receipt = _read(phase / "receipt.json")
+            if "survival/gameplay-observation.json" in {item["path"] for item in receipt["artifacts"]}:
+                record = _read(_regular(_directory(phase / "output"), "survival/gameplay-observation.json"))
+                observation = {"status": record.get("status"), "qa_gate_passed": "qa" in state["completed"]}
         return {**state, "active": active, "worker_outcome": value,
-                "dispatch_recorded": dispatch.exists() or dispatch.is_symlink()}
+                "dispatch_recorded": recorded, "test_drive": test_drive,
+                "survival_observation": observation}
 
     def candidate(self, project_id, run_id):
         state = self.factory.status(project_id, run_id)
@@ -318,6 +367,14 @@ class FactoryPanel:
         record = _read(_regular(output, "candidate.json"))
         if record.get("kind") != "local_godot_source_candidate" or record.get("startup_smoke_passed") is not True:
             raise ValueError("No startup-tested source candidate.")
+        observed = self.observe(project_id, run_id)
+        if observed["test_drive"]:
+            if observed["survival_observation"] != {"status": "trace_matches", "qa_gate_passed": True}:
+                raise ValueError("Test drive survival observation not verified.")
+            observation = _read(_regular(self.factory._folder(project_id, run_id) / "qa" / "output",
+                                         "survival/gameplay-observation.json"))
+            if observation.get("manifest_sha256") != record.get("manifest_sha256"):
+                raise ValueError("Test drive observation does not match packaged candidate.")
         from studio_x.autonomous import _digest
         archive = _regular(output, "game-candidate.zip")
         if _digest(archive) != record.get("archive_sha256"):

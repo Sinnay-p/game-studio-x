@@ -125,6 +125,93 @@ class GodotFactoryTests(unittest.TestCase):
         with zipfile.ZipFile(archive) as zipped:
             self.assertEqual(set(zipped.namelist()), {"project.godot", "main.tscn", "scripts/main.gd"})
 
+    def test_test_drive_requires_matching_observation_before_packaging(self):
+        import hashlib
+        from studio_x.autonomous import Factory
+        from studio_x.godot_factory import FactoryBuild
+        from studio_x.survival_observer import SURVIVAL_HARNESS
+        from studio_x.workspaces import WorkspaceStore, _publish
+        store = WorkspaceStore(self.root / "private")
+        store.create_project("alpha", "Alpha", "godot")
+        factory = Factory(store)
+        planner = unittest.mock.Mock()
+        planner.complete.return_value = (json.dumps(bundle()), {"schema_version": 1, "status": "failed"})
+
+        def planning(stage, request, output):
+            name = {"design": "game-brief.md", "asset_plan": "asset-plan.md"}[stage]
+            (output / name).write_text("survive waves")
+            return {"status": "succeeded", "artifacts": [name]}
+        planner.side_effect = planning
+        qa = unittest.mock.Mock()
+        qa.image_id = "fixture-image"
+
+        def smoke(stage, request, output):
+            source = Path(request["prior_outputs"]["vertical_slice"])
+            _publish(output / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke",
+                     "status": "succeeded", "manifest_sha256": hashlib.sha256(
+                         (source / "manifest.json").read_bytes()).hexdigest(), "container_removed": True})
+            return {"status": "succeeded", "artifacts": ["qa.json"]}
+        qa.side_effect = smoke
+        for trace_status, tampered, expected in (("trace_matches", False, "adapter_stages_complete"),
+                                               ("trace_mismatch", False, "failed"),
+                                               ("trace_matches", True, "failed")):
+            with self.subTest(trace_status=trace_status, tampered=tampered):
+                def observe(request, output, *, seed):
+                    source = Path(request["prior_outputs"]["vertical_slice"])
+                    digest = hashlib.sha256((source / "manifest.json").read_bytes()).hexdigest()
+                    _publish(output / "gameplay-observation.json", {
+                        "schema_version": 1, "status": trace_status,
+                        "manifest_sha256": "0"*64 if tampered else digest,
+                        "image_id": qa.image_id,
+                        "harness_sha256": hashlib.sha256(SURVIVAL_HARNESS.encode()).hexdigest(),
+                        "seed": seed, "requested_seed": seed, "process_status": "succeeded",
+                        "exit_code": 0, "container_removed": True, "gameplay_verified": False,
+                        "publication_authorized": False})
+                    (output / "gameplay-observation.log").write_text("synthetic fixture")
+                    return {"status": trace_status, "artifacts": ["gameplay-observation.json",
+                                                                  "gameplay-observation.log"]}
+                qa.observe_survival.side_effect = observe
+                plan = factory.plan("alpha", "Survival Arena")
+                state = factory.run("alpha", plan["id"], FactoryBuild(planner, qa, survival_test_drive=True))
+                self.assertEqual(state["state"], expected)
+                self.assertFalse(state["game_verified"])
+                folder = factory._folder("alpha", plan["id"])
+                self.assertEqual((folder / "package/output/game-candidate.zip").exists(),
+                                 expected == "adapter_stages_complete")
+                self.assertTrue((folder / "qa/output/survival/gameplay-observation.json").exists())
+                self.assertIn("studio_x_player", planner.complete.call_args.args[1])
+        self.assertEqual(qa.observe_survival.call_count, 3)
+
+    def test_test_drive_cannot_advance_with_ordinary_adapter(self):
+        from studio_x.autonomous import Factory
+        from studio_x.workspaces import WorkspaceStore, _publish
+        store = WorkspaceStore(self.root / "private")
+        store.create_project("alpha", "Alpha", "godot")
+        factory = Factory(store)
+        plan = factory.plan("alpha", "Survival Arena")
+        _publish(factory._folder("alpha", plan["id"]) / "ui-dispatch.json", {
+            "schema_version": 1, "kind": "autonomous_test_drive",
+            "plan_sha256": plan["sha256"], "settings": {"repair": False}})
+        adapter = unittest.mock.Mock()
+        with self.assertRaisesRegex(ValueError, "original survival QA"):
+            factory.advance("alpha", plan["id"], adapter)
+        adapter.assert_not_called()
+        self.assertEqual(factory.status("alpha", plan["id"])["state"], "planned")
+
+    def test_test_drive_can_disable_diagnosed_startup_repair(self):
+        from studio_x.godot_factory import FactoryBuild
+        from studio_x.workspaces import _publish
+        planner = unittest.mock.Mock()
+        def qa(stage, request, output):
+            _publish(output / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke",
+                     "status": "failed", "container_removed": True, "process_status": "succeeded"})
+            (output / "engine.log").write_text("Godot Engine\nSCRIPT ERROR: bad script")
+            return {"status": "failed", "artifacts": ["qa.json", "engine.log"]}
+        result = FactoryBuild(planner, qa, survival_test_drive=True, allow_repair=False)(
+            "qa", self.request, self.output)
+        self.assertEqual(result["status"], "failed")
+        planner.complete.assert_not_called()
+
     def test_startup_marker_is_required(self):
         self.assertFalse(GodotQA.clean_result(ProcessResult("succeeded", 0, b"Godot Engine", b"", 12, 0.1)))
 

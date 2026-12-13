@@ -169,6 +169,14 @@ class Factory:
         that a model ran or a playable game was verified.
         """
         folder, plan = self._plan(project_id, run_id)
+        dispatch_path = folder / "ui-dispatch.json"
+        if dispatch_path.exists() or dispatch_path.is_symlink():
+            dispatch = _read(dispatch_path)
+            if dispatch.get("kind") == "autonomous_test_drive":
+                if (dispatch.get("plan_sha256") != plan["sha256"]
+                        or getattr(adapter, "survival_test_drive", False) is not True
+                        or getattr(adapter, "allow_repair", None) is not dispatch["settings"]["repair"]):
+                    raise ValueError("Test drive requires its original survival QA and repair policy.")
         state = self.status(project_id, run_id)
         if state["state"] not in ("planned", "ready"):
             raise ValueError("Factory run cannot advance: " + state["state"])
