@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock
 
 from studio_x.autonomous import Factory
-from studio_x.creative_session import run_creative, creative_status
+from studio_x.creative_session import run_creative, creative_status, decide_creative
 from studio_x.specialists import CreativeProfiles
 from studio_x.workspaces import WorkspaceStore
 
@@ -47,6 +47,19 @@ class CreativeSessionTests(unittest.TestCase):
                 run_creative(factory, "alpha", plan["id"], config, planner, authorized=True)
             self.assertEqual(planner.complete.call_count, 2)
             self.assertEqual(factory.status("alpha", plan["id"])["state"], "planned")
+            with self.assertRaises(ValueError):
+                decide_creative(factory, "alpha", plan["id"],
+                                expected_session_sha256="0" * 64,
+                                decision="approve", option_id="a")
+            approved = decide_creative(factory, "alpha", plan["id"],
+                                       expected_session_sha256=result["session_sha256"],
+                                       decision="approve", option_id="a")
+            self.assertEqual(approved["phase"], "approved")
+            self.assertEqual(approved["selected_option"], "a")
+            self.assertFalse(approved["production_authorized"])
+            self.assertEqual(creative_status(factory, "alpha", plan["id"]), approved)
+            self.assertEqual(planner.complete.call_count, 2)
+
 
     def test_interrupted_attempt_remains_visible_and_cannot_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
