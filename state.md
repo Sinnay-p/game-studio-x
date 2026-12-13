@@ -10,7 +10,7 @@ Use a small original 2D side-view survival/defense game as the first private val
 
 ## Current baseline
 
-Main observed at bf9fef8f8568e66872a7e6898f4382d69045e441; PRs #26–#30 merged. #29 and #30 had clean exact-head Codex review; #30 push/PR checks #275/#276 and merged-main checks #277 passed. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
+Main observed at 5eab2c1cb8ea4772e086933fc672d8f18a439a70; PRs #26–#31 merged. #31 exact-head 69a408ebe33f22e03506f1bc31474659ef0258dc passed push/PR checks #288/#289 and clean Codex review; merged-main checks #290 passed. #29 and #30 had clean exact-head Codex review; #30 push/PR checks #275/#276 and merged-main checks #277 passed. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
 
 | Milestone | Evidence/status |
 |---|---|
@@ -27,8 +27,9 @@ Main observed at bf9fef8f8568e66872a7e6898f4382d69045e441; PRs #26–#30 merged.
 - F2 first slice: #29 merged; pure deterministic survival trace evaluator and synthetic regression tests passed CI. A matching trace is not verified gameplay.
 - #30 merged at bf9fef8f8568e66872a7e6898f4382d69045e441; historical P2 in #20 (4900748027) replied to and resolved after main CI passed.
 - #24's historical P2 fixture finding was corrected by merged #25; verified CI and current fixtures, replied and resolved.
-- Active F2: [PR #31](https://github.com/Sinnay-p/game-studio-x/pull/31), branch studio-x/survival-observer-v1, implementation/docs snapshot e5f512596228ee1e83c62e2b2821ae4a071dd61c before this handoff. Test-first red at aa8dc273 (CI #271: missing module), parser green at 58f3f92 (CI #278). Integrated current main without force push. Observer runner, seed/manifest binding, fixed GDScript harness and mocked transport regression cases implemented; full exact-head CI/review pending. No actual Godot run or gameplay certification.
-- Next: verify/fix #31 exact-head CI and material review findings, then validate the controller harness with a trusted isolated Godot fixture (positive and negative input/state scenarios), including real engine parsing and timing. Integrate the validated observer into automatic QA and candidate selection before F3 balance; keep F4 visual QA and F5 export dependency-ordered. Do not execute private or untrusted game code on the host. No provider spending.
+- #31 merged: bounded survival observer and offline runtime seam; the P2 manifest-fixture schema finding was fixed at 69a408e, verified in CI and resolved. No real Godot execution established.
+- Active F2 validation: [PR #32](https://github.com/Sinnay-p/game-studio-x/pull/32), branch studio-x/survival-live-fixture-v1, implementation/docs snapshot a12910c806b7cffe25174e62b9b1041622de0ba7. Added three independent public fixtures and an explicit live-engine command through GodotQA, plus offline tests for manifest identity and failure evidence retention. Exact-head CI/review pending. Current execution environment lacks Docker, a Docker socket, and Godot, and runs as root; no live-engine test attempted.
+- Next: verify/fix #32 exact-head CI and review, merge only when safe. Run the documented fixture command with an already installed trusted Godot image under a non-root POSIX operator; retain positive, movement-disabled and missing-action receipts. Fix any actual engine compatibility issues, then wire validated observation into opt-in automatic factory QA and exact candidate selection before F3 seeded balance. F4 visual QA and F5 export remain dependency-ordered. No provider spending, private game data or untrusted host execution.
 - Overnight continuation: six finite hourly scheduled runs, each rechecks current main, open PRs, CI and reviews. No provider spending or private game execution authorized.
 
 ## Remaining implementation, in dependency order
