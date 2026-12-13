@@ -37,7 +37,8 @@ class BrowserFormTest(unittest.TestCase):
                                     page.get_by_role("button", name="Provision original studio").click()
                                     page.get_by_role("button", name="Prepare Claude session").click()
                                     page.get_by_text("Session prepared", exact=True).wait_for()
-                                    self.assertIn("/start", page.locator("pre").nth(1).inner_text())
+                                    prompt = page.get_by_role("heading", name="Claude prompt", exact=True).locator("xpath=following-sibling::pre[1]")
+                                    self.assertEqual(prompt.inner_text().strip(), "/start")
                                     self.assertEqual(WorkspaceStore(root).get_project(pid)["title"], "Browser Game")
                                     page.close()
                         finally:
