@@ -50,6 +50,69 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(headers["Referrer-Policy"], "same-origin")
         return re.search(r'name="csrf" value="([^"]+)"', body).group(1)
 
+    def test_autonomous_test_drive_settings_and_one_shot_authorization(self):
+        from unittest.mock import Mock
+        from studio_x.autonomous import Factory, STAGES
+        from studio_x.factory_panel import list_factory_runs
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.store.create_project("beta", "Beta", "godot")
+        app = self.server.app
+        observed = []
+        repair_options = []
+
+        def make_adapter(allow_repair):
+            repair_options.append(allow_repair)
+            def adapter(stage, request, output):
+                observed.append((stage, request["plan"]["idea"]))
+                (output / "evidence.txt").write_text("fixture")
+                return {"status": "succeeded", "artifacts": ["evidence.txt"]}
+            return adapter
+
+        app.enable_factory(Mock(), "Configured fixture")
+        self.addCleanup(app.factory_panel.join)
+        page_path = "/?project=alpha"
+        csrf = self.token()
+        settings = {"csrf": csrf, "project_id": "alpha", "mode": "autonomous", "repair": "no"}
+        self.assertIn("Execution settings", self.request(path=page_path)[2])
+        self.assertEqual(self.request("POST", "/execution/settings", {**settings, "mode": "invalid"})[0], 400)
+        self.assertEqual(self.request("POST", "/execution/settings", {**settings, "csrf": "wrong"})[0], 403)
+        self.assertEqual(self.request("POST", "/execution/settings", settings)[0], 303)
+        self.assertNotIn("Start Autonomous Test Drive", self.request(path=page_path)[2])
+        self.assertNotIn("Start Autonomous Test Drive", self.request(path="/?project=beta")[2])
+        fields = {"csrf": csrf, "project_id": "alpha", "confirm": "yes", "nonce": "invalid"}
+        self.assertEqual(self.request("POST", "/execution/test-drive", fields)[0], 400)
+        planner = Mock()
+        planner.budget = 0.5
+        app.factory_panel.enable_creative(planner, {"engine": "godot"})
+        app.factory_panel.enable_test_drive(make_adapter)
+        page = self.request(path=page_path)[2]
+        self.assertIn("Start Autonomous Test Drive", page)
+        self.assertIn("Survival Arena", page)
+        self.assertIn("Gameplay observation required", page)
+        fields["nonce"] = re.search(r'name="test_drive_nonce" value="([^"]+)"', page).group(1)
+        self.assertEqual(self.request("POST", "/execution/test-drive", {**fields, "confirm": "no"})[0], 400)
+        self.assertEqual(self.request("POST", "/execution/test-drive", {**fields, "project_id": "beta"})[0], 400)
+        self.assertEqual(self.request("POST", "/execution/test-drive", fields,
+                                      {"Origin": "https://example.com"})[0], 403)
+        self.assertEqual(observed, [])
+        self.assertEqual(self.request("POST", "/execution/settings", {**settings, "repair": "yes"})[0], 303)
+        self.assertEqual(self.request("POST", "/execution/test-drive", fields)[0], 400)
+        self.assertEqual(self.request("POST", "/execution/settings", settings)[0], 303)
+        page = self.request(path=page_path)[2]
+        fields["nonce"] = re.search(r'name="test_drive_nonce" value="([^"]+)"', page).group(1)
+        status, headers, _ = self.request("POST", "/execution/test-drive", fields)
+        self.assertEqual(status, 303)
+        app.factory_panel.join()
+        run = headers["Location"].split("run=")[1]
+        self.assertEqual(Factory(self.store).status("alpha", run)["state"], "adapter_stages_complete")
+        self.assertEqual(repair_options, [False])
+        self.assertEqual([x[0] for x in observed], list(STAGES))
+        self.assertTrue(all("Survival Arena" in x[1] for x in observed))
+        self.assertEqual(self.request("POST", "/execution/test-drive", fields)[0], 400)
+        self.assertEqual(list_factory_runs(self.store, "alpha"), [run])
+        self.assertEqual(list_factory_runs(self.store, "beta"), [])
+        self.assertIn("Autonomous Test Drive", self.request(path=headers["Location"])[2])
+
     def test_setup_is_visible_before_factory_is_enabled(self):
         status, _, page = self.request()
         self.assertEqual(status, 200)
