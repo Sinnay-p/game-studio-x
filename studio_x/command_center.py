@@ -82,6 +82,7 @@ class CommandCenter:
         self.token = secrets.token_urlsafe(32)
         self.factory_panel = None
         self.factory_setup = None
+        self.creative_setup = None
         self.creative_intake_nonces = {}
 
     def enable_factory(self, adapter, description):
@@ -116,16 +117,22 @@ class CommandCenter:
                    "Factory not enabled" if configured is None else "Setup required")
         items = "".join(f'<li><strong>{_e(name)} — {_e(state)}</strong><small>{_e(action)}</small></li>'
                         for name, state, action in rows)
-        items += ('<li><strong>Godot fixture validation — Not verified here</strong>'
-                  '<small>Run the positive and negative engine fixtures in the trusted local container. '
-                  'Image preflight alone does not establish gameplay.</small></li>')
+        if self.factory_panel is not None and self.factory_panel.creative_planner is not None:
+            items += ('<li><strong>Godot fixture validation — Passed at startup</strong>'
+                      '<small>Positive and negative fixture expectations matched; generated gameplay is not verified.</small></li>')
+        else:
+            items += ('<li><strong>Godot fixture validation — Not verified here</strong>'
+                      '<small>Run the positive and negative engine fixtures in the trusted local container. '
+                      'Image preflight alone does not establish gameplay.</small></li>')
+        if self.creative_setup is not None:
+            items += f'<li><strong>Creative setup</strong><small>{_e(self.creative_setup)}</small></li>'
         return f"""<section aria-labelledby="readiness-title"><h2 id="readiness-title">Environment readiness</h2>
         <p role="status"><strong>{_e(heading)}</strong></p><ul class="steps">{items}</ul>
         <details><summary>Setup and validation commands</summary>
         <p>Run from the control-plane checkout as a non-root operator. The trusted editor image must already exist locally. Do not enter credentials in the browser.</p>
         <pre><code>GODOT_IMAGE_ID=$(docker image inspect --format '{{{{.Id}}}}' YOUR_TRUSTED_IMAGE)
 uv run --locked python -m tests_live_studio_x.survival_fixture --godot-image "$GODOT_IMAGE_ID" --output /absolute/private/new-evidence-dir
-./studio ui --factory-build --factory-godot-image "$GODOT_IMAGE_ID" --factory-budget-usd APPROVED_PER_CALL_USD</code></pre>
+./studio ui --factory-build --factory-godot-image "$GODOT_IMAGE_ID" --factory-budget-usd APPROVED_PER_CALL_USD --creative-config /absolute/private/config.json --creative-fixture-output /absolute/private/new-evidence-dir</code></pre>
         <p>Set GODOT_IMAGE_ID to the inspected content ID. For Docker Desktop, use --docker-socket on the fixture command and --factory-docker-socket on the UI command if needed. Restart the UI after configuring the prerequisites.</p>
         <p>See <a href="https://github.com/Sinnay-p/game-studio-x/blob/main/docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff">First playable UAT runbook</a>.</p></details>
         </section>"""
@@ -659,6 +666,7 @@ def main():
                      native_terminal=args.native_terminal,
                      conversation_viewer=args.conversation_viewer) as server:
         server.app.factory_setup = setup
+        server.app.creative_setup = creative_setup
         if adapter is not None:
             server.app.enable_factory(adapter, description)
             if creative_planner is not None:
