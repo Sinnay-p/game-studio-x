@@ -144,3 +144,22 @@ class CreativeReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             review(self.proposal["state"], INPUTS, DRAFT, self.planner, authorized=True)
         self.assertEqual(session_status(self.proposal["state"])["phase"], "review_required")
+
+
+    def test_large_utf8_draft_remains_reviewable_and_revisable(self):
+        original = {**DRAFT, "rationale": "\u03b1" * 5000}
+        _, profile = self.planner.specialists.context("creative_proposal")
+        self.planner.complete.return_value = (json.dumps(original, ensure_ascii=False), {
+            "stage": "creative_proposal", "specialist": profile,
+            "process_status": "succeeded", "exit_code": 0, "estimated_cost_usd": 0.02})
+        proposed = propose(start_creative_session(INPUTS), INPUTS,
+                           self.planner, authorized=True)
+        self.response("creative_review", {"findings": [
+            {"id": "scope", "blocking": True, "evidence": "Shorten rationale"}]})
+        reviewed = review(proposed["state"], INPUTS, proposed["draft"],
+                          self.planner, authorized=True)
+        self.assertEqual(session_status(reviewed["state"])["phase"], "revision_required")
+        self.response("creative_revision", DRAFT)
+        revised = revise(reviewed["state"], INPUTS, proposed["draft"],
+                         self.planner, authorized=True)
+        self.assertEqual(session_status(revised["state"])["phase"], "review_required")
