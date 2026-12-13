@@ -4,12 +4,12 @@ from __future__ import annotations
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
-import re
+import secrets
 import tempfile
 import threading
 from urllib.parse import urlencode
 
-from studio_x.autonomous import Factory, STAGES, _regular
+from studio_x.autonomous import Factory, _regular
 from studio_x.session import interactive_session_lock
 from studio_x.workspaces import _directory, _publish, _read, _run_id
 
@@ -64,11 +64,13 @@ def parse_intake(content_type, body):
         if not isinstance(data, bytes):
             raise ValueError("Invalid form content.")
         if key == "assets":
+            if any("\\\\" in value for name, value in part.raw_items() if name.lower() == "content-disposition"):
+                raise ValueError("Reference names cannot contain backslashes.")
             name = part.get_filename()
             if name == "" and not data:
                 continue
             uploads.append((name, data))
-        elif key in ("csrf", "project_id", "idea", "confirm") and key not in fields and part.get_filename() is None:
+        elif key in ("csrf", "project_id", "idea", "confirm", "nonce") and key not in fields and part.get_filename() is None:
             if len(data) > 65536:
                 raise ValueError("Form field exceeds its limit.")
             fields[key] = data.decode("utf-8")
@@ -95,6 +97,22 @@ class FactoryPanel:
         self._guard = threading.Lock()
         self._thread = None
         self._active = None
+        self._nonces = {}
+
+    def issue_nonce(self, project_id):
+        """One-time local form token, bounded to this server and project."""
+        with self._guard:
+            token = secrets.token_urlsafe(24)
+            self._nonces[token] = project_id
+            while len(self._nonces) > 64:
+                del self._nonces[next(iter(self._nonces))]
+            return token
+
+    def consume_nonce(self, project_id, token):
+        with self._guard:
+            if self._nonces.get(token) != project_id:
+                raise ValueError("Build form expired or already used.")
+            del self._nonces[token]
 
     @property
     def busy(self):
