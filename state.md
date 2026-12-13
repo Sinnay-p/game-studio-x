@@ -2,6 +2,10 @@
 
 Last verified: 2026-12-13 (Europe/Athens). This is a handoff, not proof of runtime quality. Refresh against GitHub main, open PRs and exact-head CI before acting; repository evidence takes precedence over this snapshot.
 
+## Near-term execution priority
+
+Follow the [First Game Production roadmap](docs/studio-x/FIRST-GAME-ROADMAP.md) for the next dependency-ready implementation slice and the progress implementation protocol. Reconcile this handoff with current GitHub PRs before acting; a blocked live-engine prerequisite does not block the explicitly independent G2 creative-contract work. Preserve concurrent fixture-PR state updates.
+
 ## Product we are building
 
 A local-first autonomous game factory, not a new game engine. Give it a game idea and authorized base assets in the Command Center, choose configured providers, authorize the budget and press Start. The factory should plan, generate consistent assets, implement a native Godot game, test actual gameplay and visuals, repair bounded failures, and deliver an inspectable playable local build with its source and evidence. Human intervention should normally be limited to initial direction, provider/cost permissions, final playtest and separate publication approval.
@@ -10,7 +14,7 @@ Use a small original 2D side-view survival/defense game as the first private val
 
 ## Current baseline
 
-Main observed at 5eab2c1cb8ea4772e086933fc672d8f18a439a70; PRs #26–#31 merged. #31 exact-head 69a408ebe33f22e03506f1bc31474659ef0258dc passed push/PR checks #288/#289 and clean Codex review; merged-main checks #290 passed. #29 and #30 had clean exact-head Codex review; #30 push/PR checks #275/#276 and merged-main checks #277 passed. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
+Main observed at 1aa666e3ff66eba3afd39638ba19622755da492d; PRs #26–#31 and #33 merged. Main CI #303 (49104953655) passed; #33 establishes the first-game roadmap. #31 exact-head 69a408ebe33f22e03506f1bc31474659ef0258dc passed push/PR checks #288/#289 and clean Codex review; merged-main checks #290 passed. #29 and #30 had clean exact-head Codex review; #30 push/PR checks #275/#276 and merged-main checks #277 passed. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
 
 | Milestone | Evidence/status |
 |---|---|
@@ -28,9 +32,10 @@ Main observed at 5eab2c1cb8ea4772e086933fc672d8f18a439a70; PRs #26–#31 merged.
 - #30 merged at bf9fef8f8568e66872a7e6898f4382d69045e441; historical P2 in #20 (4900748027) replied to and resolved after main CI passed.
 - #24's historical P2 fixture finding was corrected by merged #25; verified CI and current fixtures, replied and resolved.
 - #31 merged: bounded survival observer and offline runtime seam; the P2 manifest-fixture schema finding was fixed at 69a408e, verified in CI and resolved. No real Godot execution established.
-- Active F2 validation: [PR #32](https://github.com/Sinnay-p/game-studio-x/pull/32), branch studio-x/survival-live-fixture-v1, implementation/docs snapshot a12910c806b7cffe25174e62b9b1041622de0ba7. Added three independent public fixtures and an explicit live-engine command through GodotQA, plus offline tests for manifest identity and failure evidence retention. Exact-head CI/review pending. Current execution environment lacks Docker, a Docker socket, and Godot, and runs as root; no live-engine test attempted.
+- Active F2 validation: [PR #32](https://github.com/Sinnay-p/game-studio-x/pull/32), branch studio-x/survival-live-fixture-v1, implementation snapshot 76fff9e253468b3a9311f6f4ced1019b29a5dd6d (test-first commit bd766d547bc93167782ca79792e91ccfc3d14970; red CI not observed). Three independent public fixtures, explicit live-engine command, exact negative failure set and candidate/harness/image/seed binding; offline regressions. Push #307 (49105450296) and PR #308 (49105454013) passed on implementation snapshot. Earlier clean Codex review applies only to a12910c; final-head CI and refreshed Codex review pending. No live-engine observation established.
 - Next: verify/fix #32 exact-head CI and review, merge only when safe. Run the documented fixture command with an already installed trusted Godot image under a non-root POSIX operator; retain positive, movement-disabled and missing-action receipts. Fix any actual engine compatibility issues, then wire validated observation into opt-in automatic factory QA and exact candidate selection before F3 seeded balance. F4 visual QA and F5 export remain dependency-ordered. No provider spending, private game data or untrusted host execution.
-- Overnight continuation: six finite hourly scheduled runs, each rechecks current main, open PRs, CI and reviews. No provider spending or private game execution authorized.
+- G2a active independently on `studio-x/creative-contract-v1` at c765bcfe9f440371917562cd8eab7a2e561eaf58: test-first contract only; no implementation, CI or PR confirmed at this snapshot. Next: reconcile ownership and implement existing public contract; do not duplicate branch.
+- Overnight Studio X automations observed paused; do not assume unattended execution or exclusive ownership. No provider spending or private game execution authorized.
 
 ## Remaining implementation, in dependency order
 
