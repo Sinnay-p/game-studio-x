@@ -10,7 +10,7 @@ Use a small original 2D side-view survival/defense game as the first private val
 
 ## Current baseline
 
-Main observed at b15de57c33a2bbee5ff53bed09f7cc922217ef27; PRs #26, #27 and #28 merged after successful push and PR CI. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
+Main observed at 8c5ea2c425d74b012195473f3073574ea331aaf6; PRs #26–#29 merged after successful push and PR CI. PR #29 also had a clean exact-head Codex review. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
 
 | Milestone | Evidence/status |
 |---|---|
@@ -24,10 +24,11 @@ Main observed at b15de57c33a2bbee5ff53bed09f7cc922217ef27; PRs #26, #27 and #28 
 
 ## Active work
 
-- Branch: studio-x/gameplay-contract-v1.
-- Goal: first F2 slice — deterministic survival trace schema and assertions for movement, combat, wave advancement, damage, defeat and restart.
-- Current implementation: pure trace evaluator and synthetic regression tests. A matching trace is explicitly NOT verified gameplay. CI not yet observed for this branch.
-- Next: check exact-head CI and review, merge when green, then integrate an independent bounded Godot observer that injects actual inputs and collects scene observations. Do not trust model-authored success markers as gameplay certification.
+- F2 first slice: #29 merged; pure deterministic survival trace evaluator and synthetic regression tests passed CI. A matching trace is not verified gameplay.
+- Priority corrective branch: studio-x/fix-repair-evidence. A historical unresolved P2 finding in #20 identified AI repair calls on infrastructure failure. This branch requires an observed engine banner and explicit source-error diagnostics before repair, with regression cases. CI/review must be checked before merging, then reply to and resolve the original #20 review thread (4900748027).
+- #24's historical P2 fixture finding was corrected by merged #25; verified CI and current fixtures, replied and resolved.
+- Next F2 slice: studio-x/survival-observer-v1, last observed test-only commit aa8dc273b532e9fce25202af149e9f498af59262. Finish the observer result contract and isolated runtime integration after the corrective PR; synchronize with current main and preserve the fix. Do not create another conflicting branch or treat the test-only branch as complete.
+- Overnight continuation: six finite hourly scheduled runs, each rechecks current main, open PRs, CI and reviews. No provider spending or private game execution authorized.
 
 ## Remaining implementation, in dependency order
 

@@ -161,7 +161,7 @@ class GodotFactoryTests(unittest.TestCase):
                      "status": "succeeded" if ok else "failed",
                      "manifest_sha256": hashlib.sha256((source / "manifest.json").read_bytes()).hexdigest(),
                      "container_removed": True, "process_status": "succeeded"})
-            (output / "engine.log").write_text("Godot Engine" if ok else "SCRIPT ERROR: bad script")
+            (output / "engine.log").write_text("Godot Engine" if ok else "Godot Engine\nSCRIPT ERROR: bad script")
             return {"status": "succeeded" if ok else "failed", "artifacts": ["qa.json", "engine.log"]}
         state = factory.run("alpha", plan["id"], FactoryBuild(planner, qa))
         self.assertEqual(state["state"], "adapter_stages_complete")
@@ -199,3 +199,22 @@ class GodotFactoryTests(unittest.TestCase):
                    "prior_artifacts": {"qa": ["qa.json"], "vertical_slice": ["manifest.json"]}}
         with self.assertRaisesRegex(ValueError, "not bound to the QA receipt"):
             package_candidate(request, self.output)
+
+
+    def test_infrastructure_failure_does_not_authorize_paid_repair(self):
+        from studio_x.godot_factory import FactoryBuild
+        from studio_x.workspaces import _publish
+        for log in ("docker: Error response from daemon: startup failed",
+                    "Godot Engine\nERROR: Could not initialize display server",
+                    "SCRIPT ERROR: bad script without engine startup"):
+            with self.subTest(log=log), tempfile.TemporaryDirectory() as tmp:
+                planner = unittest.mock.Mock()
+                def qa(stage, request, output):
+                    _publish(output / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke",
+                             "status": "failed", "container_removed": True, "process_status": "failed"})
+                    (output / "engine.log").write_text(log)
+                    return {"status": "failed", "artifacts": ["qa.json", "engine.log"]}
+                outcome = FactoryBuild(planner, qa).qa_with_repair(self.request, Path(tmp))
+                self.assertEqual(outcome["status"], "failed")
+                planner.complete.assert_not_called()
+                self.assertFalse((Path(tmp) / "repaired").exists())

@@ -425,7 +425,18 @@ class FactoryBuild:
                 or evidence.get("process_status") not in ("failed", "succeeded")
                 or "engine.log" not in artifacts):
             return first
-        log = _regular(output, "engine.log").read_bytes()[-48000:].decode("utf-8", errors="replace")
+        observed = _regular(output, "engine.log")
+        if observed.stat().st_size > 1000001:
+            return first
+        raw_log = observed.read_bytes()
+        # Generic container/driver failures are not source diagnoses. Require
+        # an engine banner and an explicit script/parse/resource-load error.
+        if (not re.search(rb"(?m)^Godot Engine(?:\s|$)", raw_log)
+                or not re.search(
+                    rb"(?im)^\s*(?:SCRIPT ERROR\s*:|Parse Error\s*:|ERROR\s*:\s*Failed to load (?:script|scene)\b|ERROR\s*:\s*Failed loading resource:\s*res://)",
+                    raw_log)):
+            return first
+        log = raw_log[-48000:].decode("utf-8", errors="replace")
         repaired = output / "repaired"
         repaired.mkdir(mode=0o700)
         try:
