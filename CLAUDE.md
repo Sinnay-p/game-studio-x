@@ -3,6 +3,10 @@
 Indie game development managed through 49 coordinated Claude Code subagents.
 Each agent owns a specific domain, enforcing separation of concerns and quality.
 
+## Studio X control-plane continuation
+
+For tasks explicitly concerning the additive Studio X factory or its first playable UAT, read [AGENTS.md](AGENTS.md), [state.md](state.md), the [first-game roadmap](docs/studio-x/FIRST-GAME-ROADMAP.md) and [UAT runbook](docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff). These are continuation instructions, not new permissions. The original collaboration protocol, project settings, hooks and required human approvals below remain in force.
+
 ## Technology Stack
 
 - **Engine**: [CHOOSE: Web / Godot 4 / Unity / Unreal Engine 5]
