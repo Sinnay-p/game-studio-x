@@ -21,7 +21,7 @@ from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
 from studio_x.factory_panel import FactoryPanel, MAX_BODY, factory_url, parse_intake
 from studio_x.factory_view import render_factory, state_label
-from studio_x.creative_view import creative_url, render_creative, creative_decision
+from studio_x.creative_view import creative_url, render_creative, creative_decision, creative_handoff
 from studio_x.factory_client import FACTORY_SCRIPT
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
@@ -286,6 +286,8 @@ uv run --locked python -m tests_live_studio_x.survival_fixture --godot-image "$G
         pid = _project_id(fields.get("project_id"))
         if route == "/creative/decide":
             return creative_decision(self, pid, fields)
+        if route == "/creative/handoff":
+            return creative_handoff(self, pid, fields)
         if route == "/create":
             self.store.create_project(pid, fields.get("title"), fields.get("engine"))
         elif route == "/provision":
@@ -500,7 +502,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, "Cross-origin actions are not permitted.")
         if self.path == "/factory/start":
             return self._start_factory()
-        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide"):
+        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide", "/creative/handoff"):
             return self._error(404, "Action not found.")
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
             return self._error(415, "Expected a local form submission.")

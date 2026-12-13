@@ -64,13 +64,13 @@ class Factory:
         self.workspaces.get_project(project_id)
         return _directory(self.workspaces._project(project_id) / "runs" / ("factory-" + _run_id(run_id)))
 
-    def plan(self, project_id, idea, assets=None, *, expected_assets=None):
+    def plan(self, project_id, idea, assets=None, *, expected_assets=None, run_id=None):
         project = self.workspaces.get_project(project_id)
         if project["engine"] != "godot":
             raise ValueError("Factory v1 supports Godot only")
         if not isinstance(idea, str) or not idea.strip() or len(idea) > 16000 or "\0" in idea:
             raise ValueError("Provide a nonempty game idea of at most 16000 characters")
-        run_id = uuid4().hex
+        run_id = uuid4().hex if run_id is None else _run_id(run_id)
         folder = self.workspaces._project(project_id) / "runs" / ("factory-" + run_id)
         folder.mkdir(mode=0o700)
         refs = folder / "references"
