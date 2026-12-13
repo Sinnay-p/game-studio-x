@@ -64,7 +64,7 @@ def parse_intake(content_type, body):
         if not isinstance(data, bytes):
             raise ValueError("Invalid form content.")
         if key == "assets":
-            if any("\\\\" in value for name, value in part.raw_items() if name.lower() == "content-disposition"):
+            if any("\\" in value for name, value in part.raw_items() if name.lower() == "content-disposition"):
                 raise ValueError("Reference names cannot contain backslashes.")
             name = part.get_filename()
             if name == "" and not data:
