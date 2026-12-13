@@ -21,6 +21,7 @@ from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
 from studio_x.factory_panel import FactoryPanel, MAX_BODY, factory_url, parse_intake
 from studio_x.factory_view import render_factory, state_label
+from studio_x.creative_view import creative_url, render_creative, creative_decision
 from studio_x.factory_client import FACTORY_SCRIPT
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
@@ -167,6 +168,7 @@ uv run --locked python -m tests_live_studio_x.survival_fixture --godot-image "$G
                 raise ValueError("Provisioning receipt belongs to a different project")
         title = f'<h1>{_e(project["title"])}</h1><div class="meta"><span>{_e(pid)}</span><span>Engine intent: {_e(project["engine"])}</span><span>{_e(directory)}</span></div>'
         if project["engine"] == "godot":
+            title += f'<p><a href="{_e(creative_url(pid))}">Creative sessions</a></p>'
             if self.factory_panel is not None:
                 title += f'<p><a href="{_e(factory_url(pid))}">Open autonomous factory</a></p>'
             title += self.render_readiness()
@@ -282,6 +284,8 @@ uv run --locked python -m tests_live_studio_x.survival_fixture --godot-image "$G
 
     def mutate(self, route: str, fields: dict[str, str]) -> str:
         pid = _project_id(fields.get("project_id"))
+        if route == "/creative/decide":
+            return creative_decision(self, pid, fields)
         if route == "/create":
             self.store.create_project(pid, fields.get("title"), fields.get("engine"))
         elif route == "/provision":
@@ -362,6 +366,17 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(404, "Page not found.")
             if url.path == "/assets/factory.js" and not url.query and self.app.factory_panel is not None:
                 return self._send(200, FACTORY_SCRIPT, content_type="application/javascript; charset=utf-8")
+            if url.path == "/creative":
+                if not self._origin_allowed():
+                    return self._error(403, "Cross-origin actions are not permitted.")
+                query = self._fields(url.query)
+                if set(query) not in ({"project"}, {"project", "run"}):
+                    raise ValueError("Select a project and creative session.")
+                try:
+                    page = render_creative(self.app, _project_id(query["project"]), query.get("run"), CSS)
+                except (ValueError, OSError, KeyError, TypeError):
+                    return self._error(400, "Creative evidence unavailable or unsafe to read.")
+                return self._send(200, page)
             if url.path in ("/factory", "/api/factory", "/factory/download"):
                 return self._get_factory(url.path, url.query)
             if url.path == "/assets/activity.js" and not url.query:
@@ -485,7 +500,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, "Cross-origin actions are not permitted.")
         if self.path == "/factory/start":
             return self._start_factory()
-        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal"):
+        if self.path not in ("/create", "/provision", "/prepare", "/open-terminal", "/creative/decide"):
             return self._error(404, "Action not found.")
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
             return self._error(415, "Expected a local form submission.")
