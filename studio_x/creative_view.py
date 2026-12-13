@@ -104,10 +104,19 @@ def render_creative(app, project_id, run_id, css):
                 body += '<ul class="steps">' + "".join(f'<li>{e(asset["path"])}</li>' for asset in plan["assets"]) + '</ul>'
             else:
                 body += '<p>No base assets supplied.</p>'
-            body += ('</section><section><h2>Next: creative direction</h2><p>No provider calls have been made. '
-                     'Complete the Godot fixture validation and authorize the creative provider using the runbook. '
-                     'Use this exact plan ID:</p>'
-                     f'<pre><code>{e(run_id)}</code></pre></section>')
+            body += '</section>'
+            folder = factory._folder(project_id, run_id)
+            dispatch = folder / "ui-dispatch.json"
+            if (factory.status(project_id, run_id)["state"] != "planned"
+                    or dispatch.exists() or dispatch.is_symlink()):
+                body += ('<section><h2>Production plan</h2><p>This plan has already entered production '
+                         'or has a recorded build dispatch. Inspect its build evidence rather than '
+                         'starting a creative session for this plan.</p></section>')
+            else:
+                body += ('<section><h2>Next: creative direction</h2><p>No provider calls have been made '
+                         'for this creative session. Complete the Godot fixture validation and authorize '
+                         'the creative provider using the runbook. Use this exact plan ID:</p>'
+                         f'<pre><code>{e(run_id)}</code></pre></section>')
         if status["draft"] is not None:
             draft = status["draft"]
             body += '<section><h2>Game concepts</h2>'
