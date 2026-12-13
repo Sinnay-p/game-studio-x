@@ -14,7 +14,7 @@ Use a small original 2D side-view survival/defense game as the first private val
 
 ## Current baseline
 
-Main observed at bf9fef8f8568e66872a7e6898f4382d69045e441; PRs #26–#30 merged. #29 and #30 had clean exact-head Codex review; #30 push/PR checks #275/#276 and merged-main checks #277 passed. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
+Main observed at cfd93762c5e31c430a33e4eff7a68806a7458497; PRs #26–#34 merged. Merged-main Python 3.10/3.12 and browser checks passed on cfd9376. #33 establishes the first-game roadmap; #34 adds Finish → Verify → Merge → Next. #31 exact-head 69a408ebe33f22e03506f1bc31474659ef0258dc passed push/PR checks #288/#289 and clean Codex review; merged-main checks #290 passed. #29 and #30 had clean exact-head Codex review; #30 push/PR checks #275/#276 and merged-main checks #277 passed. PR #25 corrected the #24 specialist test fixtures; its CI and main CI passed.
 
 | Milestone | Evidence/status |
 |---|---|
@@ -31,9 +31,11 @@ Main observed at bf9fef8f8568e66872a7e6898f4382d69045e441; PRs #26–#30 merged.
 - F2 first slice: #29 merged; pure deterministic survival trace evaluator and synthetic regression tests passed CI. A matching trace is not verified gameplay.
 - #30 merged at bf9fef8f8568e66872a7e6898f4382d69045e441; historical P2 in #20 (4900748027) replied to and resolved after main CI passed.
 - #24's historical P2 fixture finding was corrected by merged #25; verified CI and current fixtures, replied and resolved.
-- Active F2: [PR #31](https://github.com/Sinnay-p/game-studio-x/pull/31), branch studio-x/survival-observer-v1, implementation/docs snapshot e5f512596228ee1e83c62e2b2821ae4a071dd61c before this handoff. Test-first red at aa8dc273 (CI #271: missing module), parser green at 58f3f92 (CI #278). Integrated current main without force push. Observer runner, seed/manifest binding, fixed GDScript harness and mocked transport regression cases implemented; full exact-head CI/review pending. No actual Godot run or gameplay certification.
-- Next: verify/fix #31 exact-head CI and material review findings, then validate the controller harness with a trusted isolated Godot fixture (positive and negative input/state scenarios), including real engine parsing and timing. Integrate the validated observer into automatic QA and candidate selection before F3 balance; keep F4 visual QA and F5 export dependency-ordered. Do not execute private or untrusted game code on the host. No provider spending.
-- Overnight continuation: six finite hourly scheduled runs, each rechecks current main, open PRs, CI and reviews. No provider spending or private game execution authorized.
+- #31 merged: bounded survival observer and offline runtime seam; the P2 manifest-fixture schema finding was fixed at 69a408e, verified in CI and resolved. No real Godot execution established.
+- G0 infrastructure: #32 merged at cfd9376; exact head 51e2a5a7858a4c1e56a8a47a357df8255e69755b passed all six checks and clean Codex review; roadmap-reference P2 resolved after integrating current main. Live Godot evidence is still outstanding.
+- G0 runtime blocked until an operator supplies a trusted installed Godot image and non-root POSIX Docker environment. Run the documented fixture command and retain positive, movement-disabled and missing-action receipts before G1.
+- G2a active: [PR #35](https://github.com/Sinnay-p/game-studio-x/pull/35), branch studio-x/creative-contract-v1. Existing test-only head c765bcfe9f440371917562cd8eab7a2e561eaf58 failed CI before implementation. This changeset integrates current main, implements pure versioned creative transitions and history digest, and adds regression tests. Final-head checks/review pending; no provider execution or human creative approval. Next: verify exact head, fix findings, merge when safe, then G2b bounded provider orchestration.
+- Overnight Studio X automations observed paused; do not assume unattended execution or exclusive ownership. No provider spending or private game execution authorized.
 
 ## Remaining implementation, in dependency order
 

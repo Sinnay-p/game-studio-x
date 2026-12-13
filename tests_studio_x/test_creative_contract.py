@@ -79,3 +79,32 @@ class CreativeContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             advance(proposed(), {"type": "review", "draft_sha256": D, "receipt_sha256": E,
                                  "findings": [{"id": "risk", "blocking": "false", "evidence": "risk"}]})
+
+    def test_user_can_request_revision_after_nonblocking_review(self):
+        state = reviewed(proposed())
+        state = advance(state, {"type": "request_revision", "draft_sha256": D})
+        self.assertEqual(session_status(state)["phase"], "revision_required")
+        with self.assertRaises(ValueError):
+            advance(state, {"type": "revision", "previous_draft_sha256": D,
+                            "draft_sha256": D, "option_ids": ["one", "two"], "recommended": "one"})
+
+    def test_inputs_and_returned_status_are_detached_and_digest_is_deterministic(self):
+        event = {"type": "proposal", "draft_sha256": D,
+                 "option_ids": ["one", "two"], "recommended": "one"}
+        state = advance(session(), event)
+        self.assertEqual(state, advance(session(), event))
+        event["option_ids"].append("three")
+        status = session_status(state)
+        status["option_ids"].append("four")
+        self.assertEqual(session_status(state)["option_ids"], ["one", "two"])
+        state["inputs"]["idea_sha256"] = B
+        with self.assertRaises(ValueError):
+            session_status(state)
+
+    def test_review_requires_evidence_and_unique_finding_ids(self):
+        finding = {"id": "risk", "blocking": False, "evidence": "Known limitation"}
+        for findings in ([finding, finding], [{**finding, "evidence": " "}]):
+            with self.assertRaises(ValueError):
+                reviewed(proposed(), findings)
+        self.assertEqual(session_status(reviewed(proposed(), [finding]))["phase"],
+                         "awaiting_decision")
