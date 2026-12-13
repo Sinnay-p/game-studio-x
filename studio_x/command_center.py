@@ -131,9 +131,8 @@ class CommandCenter:
         <details><summary>Setup and validation commands</summary>
         <p>Run from the control-plane checkout as a non-root operator. The trusted editor image must already exist locally. Do not enter credentials in the browser.</p>
         <pre><code>GODOT_IMAGE_ID=$(docker image inspect --format '{{{{.Id}}}}' YOUR_TRUSTED_IMAGE)
-uv run --locked python -m tests_live_studio_x.survival_fixture --godot-image "$GODOT_IMAGE_ID" --output /absolute/private/new-evidence-dir
 ./studio ui --factory-build --factory-godot-image "$GODOT_IMAGE_ID" --factory-budget-usd APPROVED_PER_CALL_USD --creative-config /absolute/private/config.json --creative-fixture-output /absolute/private/new-evidence-dir</code></pre>
-        <p>Set GODOT_IMAGE_ID to the inspected content ID. For Docker Desktop, use --docker-socket on the fixture command and --factory-docker-socket on the UI command if needed. Restart the UI after configuring the prerequisites.</p>
+        <p>Set GODOT_IMAGE_ID to the inspected content ID. For Docker Desktop, use --factory-docker-socket if needed. This explicit startup option runs the three fixtures into a new private evidence directory before enabling creative execution. Use a fresh directory on each opted-in startup.</p>
         <p>See <a href="https://github.com/Sinnay-p/game-studio-x/blob/main/docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff">First playable UAT runbook</a>.</p></details>
         </section>"""
 
