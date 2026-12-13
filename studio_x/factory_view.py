@@ -120,7 +120,14 @@ def render_factory(app, project_id, run_id, base_css):
         if state.get("test_drive"):
             heading += ('<section><h2>Autonomous Test Drive · Survival Arena</h2>'
                         '<p>Gameplay observation is required before source packaging. A matching trace is advisory evidence, '
-                        'not human gameplay certification or desktop export. Refresh status to inspect the recorded result.</p></section>')
+                        'not human gameplay certification or desktop export. Refresh status to inspect the recorded result.</p>')
+            observation = state.get("survival_observation")
+            if observation:
+                heading += (f'<p>Recorded survival observation: <strong>{e(observation["status"])}</strong>. '
+                            f'QA gate: {"passed" if observation["qa_gate_passed"] else "not passed"}.</p>')
+            else:
+                heading += '<p>No receipt-bound gameplay observation recorded yet.</p>'
+            heading += '</section>'
         refresh = factory_url(project_id, run_id)
         endpoint = "/api/factory?" + urlencode({"project": project_id, "run": run_id})
         stages = []
