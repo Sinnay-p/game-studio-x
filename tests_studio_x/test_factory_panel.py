@@ -1,9 +1,7 @@
-import json
 import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
 
 from studio_x.factory_panel import FactoryPanel, parse_intake
 from studio_x.session import interactive_session_lock
@@ -93,3 +91,41 @@ class FactoryPanelTests(unittest.TestCase):
         self.panel.join()
         with self.assertRaises((ValueError, OSError)):
             self.panel.candidate("alpha", run)
+
+
+    def test_registered_source_candidate_is_available_and_tamper_rejected(self):
+        import hashlib
+        import zipfile
+        from studio_x.godot_factory import package_candidate
+        from studio_x.workspaces import _publish
+        def adapter(stage, request, output):
+            if stage == "vertical_slice":
+                game = output / "game"
+                game.mkdir()
+                entries = []
+                for name, data in {"project.godot": b"[application]", "main.tscn": b"[gd_scene format=3]"}.items():
+                    (game / name).write_bytes(data)
+                    entries.append({"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+                _publish(output / "manifest.json", {"schema_version": 1, "files": entries})
+                return {"status": "succeeded", "artifacts": ["manifest.json", "game/project.godot", "game/main.tscn"]}
+            if stage == "qa":
+                manifest = Path(request["prior_outputs"]["vertical_slice"]) / "manifest.json"
+                _publish(output / "qa.json", {"schema_version": 1, "kind": "offline_startup_smoke",
+                         "status": "succeeded", "container_removed": True,
+                         "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()})
+                return {"status": "succeeded", "artifacts": ["qa.json"]}
+            if stage == "package":
+                return package_candidate(request, output)
+            (output / "evidence.txt").write_text("fixture")
+            return {"status": "succeeded", "artifacts": ["evidence.txt"]}
+        panel = FactoryPanel(self.store, adapter, description="Fixture")
+        run = panel.start("alpha", "Survive waves", [])
+        panel.join()
+        archive = panel.candidate("alpha", run)
+        with zipfile.ZipFile(archive) as zipped:
+            self.assertEqual(set(zipped.namelist()), {"project.godot", "main.tscn"})
+        with self.assertRaises((ValueError, OSError)):
+            panel.candidate("beta", run)
+        archive.write_bytes(b"tampered")
+        with self.assertRaises(ValueError):
+            panel.candidate("alpha", run)
