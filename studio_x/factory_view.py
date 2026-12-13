@@ -1,5 +1,6 @@
 """Server-rendered factory surface, preserving the existing Command Center identity."""
 from html import escape
+import shlex
 from urllib.parse import urlencode
 
 from studio_x.autonomous import STAGES
@@ -38,6 +39,55 @@ def state_label(state):
         return "Dispatched — outcome unknown; inspect evidence"
     return {"planned": "Not started", "ready": "Checkpoint ready",
             "failed": "Stage failed", "interrupted": "Interrupted or outcome unknown"}.get(state["state"], "Unknown")
+
+
+def render_recovery(panel, project_id, run_id, state):
+    """Offer read-only, state-specific guidance, never dispatch or retry."""
+    root = shlex.quote(str(panel.store.root))
+    prefix = f"STUDIO_ROOT={root} ./studio factory"
+    identity = f"{shlex.quote(project_id)} {shlex.quote(run_id)}"
+    status_command = f"{prefix} status {identity}"
+    body = '<section><h2>Checkpoint recovery</h2>'
+    if state["active"]:
+        return body + '<p>While a worker is active, wait for recorded evidence; do not start a parallel build. Use Refresh status when the worker stops to see current checkpoint guidance.</p></section>'
+    if state["state"] == "adapter_stages_complete":
+        return body + '<p>All adapter stages have completed. Proceed to actual gameplay, visual review and desktop export, not another build.</p></section>'
+    body += f'<p>Inspect the exact run from the original checkout:</p><pre><code>{e(status_command)}</code></pre>'
+    if state["state"] == "interrupted":
+        body += ('<p><strong>Unresolved stage claim.</strong> A provider call or stage may already have run. '
+                 'Reconcile the process, receipts and possible charges. Do not retry the stage or delete its claim.</p>')
+    elif state["state"] == "failed":
+        body += ('<p><strong>Stage failure requires inspection.</strong> Inspect the retained receipt and artifacts. '
+                 'This run cannot continue automatically; do not overwrite or delete the failed stage.</p>')
+    elif state["state"] == "ready":
+        body += (f'<p><strong>Verified checkpoint available.</strong> Next unclaimed stage: '
+                 f'{e(LABELS[state["next_stage"]])}. Completed stage receipts and artifacts passed integrity checks.</p>')
+        if panel.busy:
+            body += '<p>Another local worker is active. Recheck after it finishes.</p>'
+        else:
+            body += ('<p>First reconcile all previous processes and provider charges, confirm no other CLI or UI worker '
+                     'owns the game, and obtain separate owner authorization for remaining work. Use the same checkout, '
+                     'workspace, trusted Godot image, socket, budget and original provider configuration. '
+                     'A checkpoint is not a new approval.</p>')
+            command = (f'{prefix} continue-build {identity}'
+                       ' --claude "${CLAUDE_EXECUTABLE:?set original Claude executable}"'
+                       ' --budget-usd "${APPROVED_PER_CALL_USD:?set approved budget}"'
+                       ' --godot-image "${GODOT_IMAGE_ID:?set original image ID}"'
+                       ' --docker-socket "${DOCKER_SOCKET:?set original socket}"'
+                       ' --specialists --pixel-assets')
+            body += ('<p>CLI continuation template for the default browser pixel/audio configuration only. '
+                     'Set the variables to the original approved values before executing. For the original ComfyUI '
+                     'configuration, replace --pixel-assets with --comfy-workflow and its original path and port; '
+                     'include --reference-images only if originally configured and still authorized. '
+                     'For other CLI-originated plans, use their original options, not this template.</p>'
+                     f'<pre><code>{e(command)}</code></pre>'
+                     '<p>The CLI validates the prior receipts and resumes only unclaimed stages. The browser does not execute this command.</p>')
+    elif state["dispatch_recorded"]:
+        body += ('<p><strong>Do not restart this dispatch.</strong> No completed checkpoint exists and a worker outcome '
+                 'may be unknown. Inspect the original dispatch and reconcile the process and possible charges first.</p>')
+    else:
+        body += '<p>No production checkpoint exists. For the guided workflow, open the approved creative session and separately authorize its prepared plan.</p>'
+    return body + '</section>'
 
 
 def render_factory(app, project_id, run_id, base_css):
@@ -92,5 +142,5 @@ def render_factory(app, project_id, run_id, base_css):
         <div class="activity-controls"><button type="button" id="factory-toggle" hidden>Pause updates</button><a href="{e(refresh)}">Refresh status</a></div>
         </section><section><h2>Result &amp; next step</h2><p id="factory-result-action">{download}</p>
         <p>Source candidates are not exported executables. Startup QA does not prove gameplay, visual quality or commercial rights. Publication is not authorized.</p>
-        <p class="muted">If the build stops or its outcome is unknown, inspect its private evidence before attempting another build. No automatic replay. A verified source candidate still requires actual gameplay observation, visual review and desktop export.</p></section>"""
+        <p class="muted">If the build stops or its outcome is unknown, inspect its private evidence before attempting another build. No automatic replay. A verified source candidate still requires actual gameplay observation, visual review and desktop export.</p></section>{render_recovery(panel, project_id, run_id, state)}"""
     return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Autonomous factory · Studio X</title><style>{base_css}{CSS}</style><script src="/assets/factory.js" defer></script></head><body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · autonomous opt-in</span></header><main>{body}</main></body></html>'
