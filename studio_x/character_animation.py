@@ -1,6 +1,7 @@
 """Render model-authored character frames without executing generated code."""
 from __future__ import annotations
 
+from pathlib import Path
 import re
 import struct
 import zlib
