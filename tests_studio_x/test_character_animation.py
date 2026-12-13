@@ -2,6 +2,7 @@ import json
 import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -31,6 +32,22 @@ class CharacterAnimationTests(unittest.TestCase):
         self.assertEqual(records[0]["clips"][0]["frames"], [[0, 0], [8, 0]])
         self.assertEqual(records[0]["clips"][1]["frames"], [[0, 8], [8, 8], [16, 8]])
         self.assertEqual(records[0]["frame_size"], [8, 8])
+        # Read the actual RGBA pixels: transparent first pixel, blue first frame,
+        # orange attack highlight, transparent padding after the shorter idle clip.
+        offset, compressed = 8, bytearray()
+        while offset < len(png):
+            size = struct.unpack_from(">I", png, offset)[0]
+            if png[offset + 4:offset + 8] == b"IDAT":
+                compressed.extend(png[offset + 8:offset + 8 + size])
+            offset += size + 12
+        rows = zlib.decompress(compressed)
+        def pixel(x, y):
+            start = y * (24 * 4 + 1) + 1 + x * 4
+            return tuple(rows[start:start + 4])
+        self.assertEqual(pixel(0, 0), (0, 0, 0, 0))
+        self.assertEqual(pixel(4, 0), (51, 102, 255, 255))
+        self.assertEqual(pixel(12, 8), (238, 136, 68, 255))
+        self.assertEqual(pixel(16, 0), (0, 0, 0, 0))
 
     def test_invalid_or_inconsistent_frames_do_not_render(self):
         for change in ("size", "palette", "duplicate", "path", "fps", "loop"):
@@ -97,3 +114,10 @@ class CharacterAnimationTests(unittest.TestCase):
         request["prior_artifacts"]["asset_plan"].remove("character-animations.json")
         with self.assertRaises(ValueError):
             animation_resources(request, assets)
+
+
+    def test_sheet_name_collision_and_duplicate_character_rejected(self):
+        for characters, reserved in (([character(), character()], []), ([character()], ["hero-sheet.png"])):
+            with self.subTest(reserved=reserved), self.assertRaises(ValueError):
+                render_characters(characters, self.root, reserved_names=reserved)
+            self.assertEqual(list(self.root.iterdir()), [])
