@@ -66,6 +66,8 @@ class CreativeProfiles(SpecialistProfiles):
 
     roles = {
         "creative_proposal": ("creative-director", ("### Key Responsibilities",)),
+        "creative_review": ("game-designer", ("### Key Responsibilities",)),
+        "creative_revision": ("creative-director", ("### Key Responsibilities",)),
     }
 
 
