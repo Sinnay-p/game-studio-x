@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import secrets
 import shlex
+import shutil
 import subprocess
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -18,6 +19,9 @@ from studio_x.conversation_client import CONVERSATION_SCRIPT
 from studio_x.agent_activity import AgentActivity
 from studio_x.activity_client import ACTIVITY_SCRIPT
 from studio_x.metadata import validate_catalogue
+from studio_x.factory_panel import FactoryPanel, MAX_BODY, factory_url, parse_intake
+from studio_x.factory_view import render_factory, state_label
+from studio_x.factory_client import FACTORY_SCRIPT
 from studio_x.session_history import SessionHistory
 from studio_x.terminal_launch import TerminalLaunch
 from studio_x.upstream import UpstreamProvisioner
@@ -75,6 +79,11 @@ class CommandCenter:
         self.conversation = None
         self.terminal = TerminalLaunch(self.history, enabled=native_terminal)
         self.token = secrets.token_urlsafe(32)
+        self.factory_panel = None
+
+    def enable_factory(self, adapter, description):
+        """Enable only with explicit local operator configuration."""
+        self.factory_panel = FactoryPanel(self.store, adapter, description=description)
 
     def enable_conversations(self, config_dir: Path):
         """Explicit local-operator opt-in; never set from a browser request."""
@@ -124,6 +133,8 @@ class CommandCenter:
             if record.get("project_id") != pid:
                 raise ValueError("Provisioning receipt belongs to a different project")
         title = f'<h1>{_e(project["title"])}</h1><div class="meta"><span>{_e(pid)}</span><span>Engine intent: {_e(project["engine"])}</span><span>{_e(directory)}</span></div>'
+        if self.factory_panel is not None and project["engine"] == "godot":
+            title += f'<p><a href="{_e(factory_url(pid))}">Open autonomous factory</a></p>'
         if not provisioned:
             claimed = (directory / "upstream.claim.json").exists()
             if claimed or any(source.iterdir()):
@@ -314,6 +325,10 @@ class _Handler(BaseHTTPRequestHandler):
             url = urlsplit(self.path)
             if url.netloc or url.scheme:
                 return self._error(404, "Page not found.")
+            if url.path == "/assets/factory.js" and not url.query and self.app.factory_panel is not None:
+                return self._send(200, FACTORY_SCRIPT, content_type="application/javascript; charset=utf-8")
+            if url.path in ("/factory", "/api/factory", "/factory/download"):
+                return self._get_factory(url.path, url.query)
             if url.path == "/assets/activity.js" and not url.query:
                 return self._send(200, ACTIVITY_SCRIPT, content_type="application/javascript; charset=utf-8")
             if url.path == "/assets/conversation.js" and not url.query and self.app.conversation is not None:
@@ -364,9 +379,76 @@ class _Handler(BaseHTTPRequestHandler):
                               content_type="application/json; charset=utf-8")
         self._send(200, json.dumps(observation), content_type="application/json; charset=utf-8")
 
+    def _get_factory(self, route, raw_query):
+        if not self._origin_allowed():
+            return self._error(403, "Cross-origin actions are not permitted.")
+        panel = self.app.factory_panel
+        if panel is None:
+            return self._error(404, "Autonomous factory is disabled.")
+        try:
+            query = self._fields(raw_query)
+            if set(query) not in ({"project"}, {"project", "run"}) or (route != "/factory" and "run" not in query):
+                raise ValueError("Invalid factory selection")
+            pid = _project_id(query["project"])
+            run = query.get("run")
+            if route == "/factory":
+                return self._send(200, render_factory(self.app, pid, run, CSS))
+            if route == "/factory/download":
+                archive = panel.candidate(pid, run)
+                with archive.open("rb") as stream:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", 'attachment; filename="game-candidate.zip"')
+                    self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    shutil.copyfileobj(stream, self.wfile, length=65536)
+                return
+            state = panel.observe(pid, run)
+            ready = False
+            if state["state"] == "adapter_stages_complete":
+                try:
+                    panel.candidate(pid, run)
+                except (ValueError, OSError):
+                    pass
+                else:
+                    ready = True
+            return self._send(200, json.dumps({**state, "label": state_label(state),
+                "download_ready": ready, "download_url": "/factory/download?" + urlencode({"project": pid, "run": run})}),
+                content_type="application/json; charset=utf-8")
+        except (ValueError, OSError, KeyError):
+            return self._error(400, "Factory evidence unavailable or unsafe to read.")
+
+    def _start_factory(self):
+        panel = self.app.factory_panel
+        if panel is None:
+            return self._error(404, "Autonomous factory is disabled.")
+        if self.headers.get_content_type() != "multipart/form-data":
+            return self._error(415, "Expected a local reference upload form.")
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= MAX_BODY:
+                raise ValueError("Invalid upload length")
+            body = self.rfile.read(length)
+            if len(body) != length:
+                raise ValueError("Incomplete upload")
+            fields, uploads = parse_intake(self.headers["Content-Type"], body)
+            if not secrets.compare_digest(fields.pop("csrf", "").encode("utf-8"), self.app.token.encode("utf-8")):
+                return self._error(403, "Form expired. Reload the local page.")
+            if set(fields) != {"project_id", "idea", "confirm"} or fields["confirm"] != "yes":
+                return self._error(400, "Confirm model use and reference permission before starting.")
+            pid = _project_id(fields["project_id"])
+            run = panel.start(pid, fields["idea"], uploads)
+            return self._send(303, location=factory_url(pid, run))
+        except (ValueError, OSError, UnicodeError):
+            return self._error(400, "Build not started. Check the game, upload limits and whether a session is active.")
+
     def do_POST(self):
         if not self._host_allowed() or not self._origin_allowed():
             return self._error(403, "Cross-origin actions are not permitted.")
+        if self.path == "/factory/start":
+            return self._start_factory()
         if self.path not in ("/create", "/provision", "/prepare", "/open-terminal"):
             return self._error(404, "Action not found.")
         if self.headers.get_content_type() != "application/x-www-form-urlencoded":
