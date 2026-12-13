@@ -10,7 +10,8 @@ import threading
 from urllib.parse import urlencode
 
 from studio_x.autonomous import Factory, _regular
-from studio_x.creative_session import _claim_creative, _execute_claimed_creative
+from studio_x.creative_session import (_claim_creative, _execute_claimed_creative,
+                                       prepared_creative_plan)
 from studio_x.session import interactive_session_lock
 from studio_x.workspaces import _directory, _publish, _read, _run_id
 
@@ -177,6 +178,48 @@ class FactoryPanel:
                 self._active = None
                 self._creative_active = False
 
+    def approved_build_ready(self, project_id, run_id):
+        """Read-only readiness; recheck under the project lock before dispatch."""
+        folder = self.factory._folder(project_id, run_id)
+        return (self.factory.status(project_id, run_id)["state"] == "planned"
+                and not any((folder / name).exists() or (folder / name).is_symlink()
+                            for name in ("ui-dispatch.json", "ui-outcome.json", "creative")))
+
+    def start_approved(self, project_id, source_run_id, session_sha256, build_id,
+                       plan_sha256, nonce):
+        with self._guard:
+            if self.creative_planner is None:
+                raise ValueError("Approved production requires the configured creative and fixture gate.")
+            if self._active is not None:
+                raise ValueError("A local factory or creative worker is already active.")
+            scope = ("approved_production", project_id, source_run_id, session_sha256,
+                     build_id, plan_sha256)
+            if self._nonces.get(nonce) != scope:
+                raise ValueError("Production form expired or already used.")
+            lock = interactive_session_lock(self.store, project_id)
+            lock.__enter__()
+            try:
+                prepared = prepared_creative_plan(self.factory, project_id, source_run_id,
+                                                   expected_session_sha256=session_sha256)
+                if (prepared is None or prepared["id"] != build_id
+                        or prepared["sha256"] != plan_sha256):
+                    raise ValueError("Approved production plan changed.")
+                if not self.approved_build_ready(project_id, build_id):
+                    raise ValueError("Production was already dispatched or requires reconciliation.")
+                del self._nonces[nonce]
+                self._dispatch_build(project_id, build_id, lock, {
+                    "schema_version": 1, "kind": "approved_browser_production",
+                    "source_run_id": source_run_id, "source_session_sha256": session_sha256,
+                    "plan_sha256": plan_sha256, "production_authorized": True,
+                    "publication_authorized": False,
+                    "estimated_budget_per_call_usd": self.creative_planner.budget,
+                    "operator_confirmed_required_approvals": True,
+                })
+            except BaseException:
+                self._active = None
+                lock.__exit__(None, None, None)
+                raise
+
     def issue_nonce(self, project_id):
         """One-time local form token, bounded to this server and project."""
         with self._guard:
@@ -207,18 +250,22 @@ class FactoryPanel:
             try:
                 plan = plan_uploaded_references(self.factory, project_id, idea, uploads)
                 run_id = plan["id"]
-                folder = self.factory._folder(project_id, run_id)
-                _publish(folder / "ui-dispatch.json", {"schema_version": 1, "kind": "local_browser"})
-                self._active = (project_id, run_id)
-                thread = threading.Thread(target=self._execute, args=(project_id, run_id, lock),
-                                          name="studio-x-factory", daemon=False)
-                self._thread = thread
-                thread.start()
+                self._dispatch_build(project_id, run_id, lock,
+                                     {"schema_version": 1, "kind": "local_browser"})
             except BaseException:
                 self._active = None
                 lock.__exit__(None, None, None)
                 raise
             return run_id
+
+    def _dispatch_build(self, project_id, run_id, lock, dispatch):
+        """Caller holds the worker guard and project lock."""
+        folder = self.factory._folder(project_id, run_id)
+        _publish(folder / "ui-dispatch.json", dispatch)
+        self._active = (project_id, run_id)
+        self._thread = threading.Thread(target=self._execute, args=(project_id, run_id, lock),
+                                        name="studio-x-factory", daemon=False)
+        self._thread.start()
 
     def _execute(self, project_id, run_id, lock):
         outcome = "worker_error"
@@ -254,7 +301,9 @@ class FactoryPanel:
         folder = self.factory._folder(project_id, run_id)
         outcome = folder / "ui-outcome.json"
         value = _read(outcome).get("outcome") if outcome.exists() or outcome.is_symlink() else None
-        return {**state, "active": active, "worker_outcome": value}
+        dispatch = folder / "ui-dispatch.json"
+        return {**state, "active": active, "worker_outcome": value,
+                "dispatch_recorded": dispatch.exists() or dispatch.is_symlink()}
 
     def candidate(self, project_id, run_id):
         state = self.factory.status(project_id, run_id)

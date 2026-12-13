@@ -79,6 +79,18 @@ class FactoryPanelTests(unittest.TestCase):
         self.assertEqual(self.panel.list_runs("beta"), [])
         self.assertEqual((self.panel.factory._folder("alpha", run) / "references/hero.png").read_bytes(), b"fixture")
 
+    def test_dispatched_plan_without_worker_requires_reconciliation(self):
+        from studio_x.factory_view import state_label
+        from studio_x.workspaces import _publish
+        plan = self.panel.factory.plan("alpha", "Survive waves")
+        _publish(self.panel.factory._folder("alpha", plan["id"]) / "ui-dispatch.json",
+                 {"schema_version": 1, "kind": "approved_browser_production"})
+        observed = self.panel.observe("alpha", plan["id"])
+        self.assertFalse(observed["active"])
+        self.assertIn("outcome unknown", state_label(observed))
+        self.assertFalse(self.panel.approved_build_ready("alpha", plan["id"]))
+        self.assertEqual(self.calls, [])
+
     def test_existing_interactive_session_rejects_start_before_snapshot(self):
         with interactive_session_lock(self.store, "alpha"):
             with self.assertRaises(ValueError):

@@ -165,6 +165,64 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(set(list_factory_runs(self.store, "alpha")), {plan["id"], build_id})
         self.assertEqual(planner.complete.call_count, 2)
 
+        from studio_x.session import interactive_session_lock
+        from studio_x.autonomous import STAGES
+        received = []
+        entered, release = threading.Event(), threading.Event()
+
+        def production(stage, request, output):
+            received.append((stage, request["plan"]["id"], request["plan"]["idea"]))
+            if stage == "design":
+                entered.set()
+                if not release.wait(10):
+                    raise RuntimeError("Test did not release build worker")
+            (output / "evidence.txt").write_text("fixture")
+            return {"status": "succeeded", "artifacts": ["evidence.txt"]}
+
+        app = self.server.app
+        app.enable_factory(production, "Fixture production budget and provider")
+        self.addCleanup(app.factory_panel.join)
+        self.addCleanup(release.set)
+        fields = {**prepare, "build_id": build_id, "plan_sha256": build["sha256"],
+                  "confirm": "yes", "nonce": "invalid"}
+        self.assertNotIn("Start Production", self.request(path=path)[2])
+        self.assertEqual(self.request("POST", "/creative/production", fields)[0], 400)
+        app.factory_panel.enable_creative(planner, {"engine": "godot"})
+        page = self.request(path=path)[2]
+        self.assertIn("Start Production", page)
+        self.assertIn("Fixture production budget and provider", page)
+        fields["nonce"] = re.search(r'name="nonce" value="([^"]+)"', page).group(1)
+        for changes in ({"confirm": "no"}, {"project_id": "beta"},
+                        {"session_sha256": result["session_sha256"]},
+                        {"build_id": plan["id"]}, {"plan_sha256": "0"*64}):
+            self.assertEqual(self.request("POST", "/creative/production", {**fields, **changes})[0], 400)
+        self.assertEqual(self.request("POST", "/creative/production", fields,
+                                      {"Origin": "https://example.com"})[0], 403)
+        self.assertEqual(self.request("POST", "/creative/production", {**fields, "csrf": "wrong"})[0], 403)
+        with interactive_session_lock(self.store, "alpha"):
+            self.assertEqual(self.request("POST", "/creative/production", fields)[0], 400)
+        self.assertEqual(received, [])
+        self.assertEqual(factory.status("alpha", build_id)["state"], "planned")
+        status, headers, _ = self.request("POST", "/creative/production", fields)
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/factory?project=alpha&run=" + build_id)
+        try:
+            self.assertTrue(entered.wait(5))
+            self.assertEqual(self.request("POST", "/creative/production", fields)[0], 400)
+            self.assertNotIn("Start Production", self.request(path=path)[2])
+        finally:
+            release.set()
+        app.factory_panel.join()
+        self.assertEqual([entry[0] for entry in received], list(STAGES))
+        self.assertTrue(all(entry[1] == build_id and "Dodge" in entry[2]
+                            and "Defend" not in entry[2] for entry in received))
+        self.assertEqual(factory.status("alpha", build_id)["state"], "adapter_stages_complete")
+        self.assertEqual(factory.status("alpha", plan["id"])["state"], "planned")
+        self.assertEqual(planner.complete.call_count, 2)
+        self.assertEqual(set(list_factory_runs(self.store, "alpha")), {plan["id"], build_id})
+        self.assertNotIn("Start Production", self.request(path=path)[2])
+        self.assertEqual(self.request("POST", "/creative/production", fields)[0], 400)
+
     def test_creative_intake_is_private_and_does_not_start_provider(self):
         from test_factory_panel import multipart
         from studio_x.autonomous import Factory

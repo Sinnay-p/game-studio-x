@@ -22,6 +22,7 @@ First real private Godot playable, not another platform feature. The creative co
 - Keep private ideas, media, credentials, raw provider output, runtime logs and candidate source outside this public checkout. Record only non-sensitive status, references and digests in state.md. Do not commit generated games.
 - On a failed or interrupted paid attempt, inspect retained receipts and reconcile possible charges; never silently retry. Stop on ambiguous ownership, missing permissions or required human decisions. No claim of background work.
 - At each handoff update state.md with verified main/head, task/PR, checks, observed evidence, limitations and the exact next action.
+- Definition of Done for every functional change: in the same PR, update the affected operator commands, UI guidance, RUN-GUIDE.md, COMMAND-CENTER.md and other relevant reference/roadmap sections; remove stale instructions and distinguish implemented behavior from live-verified behavior. Keep AGENTS.md and the Studio X continuation notes in CLAUDE.md aligned when agent instructions change. Do not invent functionality or mark unobserved evidence as passed.
 
 ## Resume instruction
 
