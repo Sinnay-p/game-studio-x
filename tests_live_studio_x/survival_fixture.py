@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from studio_x.godot_factory import GodotQA
+from studio_x.survival_observer import SURVIVAL_HARNESS
 from studio_x.workspaces import _publish
 
 PROJECT = """config_version=5
@@ -114,20 +115,33 @@ def run_cases(qa, output):
     output = Path(output)
     output.mkdir(mode=0o700)
     failures = []
+    harness_hash = hashlib.sha256(SURVIVAL_HARNESS.encode("utf-8")).hexdigest()
+    image_id = qa.image_id
     for case, (expected_status, expected_detail) in CASES.items():
-        request = write_fixture(output / (case + "-candidate"), case)
+        candidate = output / (case + "-candidate")
+        request = write_fixture(candidate, case)
+        manifest_hash = hashlib.sha256((candidate / "manifest.json").read_bytes()).hexdigest()
         evidence_dir = output / case
         evidence_dir.mkdir(mode=0o700)
         receipt = qa.observe_survival(request, evidence_dir, seed=42)
         record = json.loads((evidence_dir / "gameplay-observation.json").read_text(encoding="utf-8"))
-        detail_ok = (expected_detail is None or
-                     (expected_detail in record.get("failed_checks", []) if expected_status == "trace_mismatch"
-                      else record.get("reason") == expected_detail))
+        if expected_status == "instrumentation_missing":
+            detail_ok = record.get("reason") == expected_detail
+        else:
+            expected_failures = [expected_detail] if expected_detail else []
+            detail_ok = (record.get("failed_checks") == expected_failures
+                         and type(record.get("seed")) is int and record["seed"] == 42)
         if (receipt["status"] != expected_status or record.get("status") != expected_status
                 or not detail_ok or record.get("gameplay_verified") is not False
                 or record.get("publication_authorized") is not False
                 or record.get("container_removed") is not True
-                or record.get("requested_seed") != 42):
+                or type(record.get("requested_seed")) is not int
+                or record["requested_seed"] != 42
+                or record.get("manifest_sha256") != manifest_hash
+                or record.get("harness_sha256") != harness_hash
+                or record.get("image_id") != image_id
+                or record.get("process_status") != "succeeded"
+                or type(record.get("exit_code")) is not int or record["exit_code"] != 0):
             failures.append(case)
     return failures
 
