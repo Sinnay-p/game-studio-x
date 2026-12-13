@@ -80,7 +80,7 @@ def render_factory(app, project_id, run_id, base_css):
                 pass
             else:
                 href = "/factory/download?" + urlencode({"project": project_id, "run": run_id})
-                download = f'<p><a class="factory-action" href="{e(href)}">Download Godot source ZIP</a></p>'
+                download = f'<a id="factory-download" class="factory-action" href="{e(href)}">Download Godot source ZIP</a>'
         body = heading + f"""
         <p><a href="{e(factory_url(project_id))}">Build history</a></p>
         <section id="factory-observation" data-url="{e(endpoint)}"><h2>Build progress</h2>
@@ -88,7 +88,7 @@ def render_factory(app, project_id, run_id, base_css):
         <p class="muted">{e(run_id)}</p><div>{"".join(stages)}</div>
         <p id="factory-update-note" class="muted">Stages reflect recorded evidence. A running stage has no verified completion yet.</p>
         <div class="activity-controls"><button type="button" id="factory-toggle" hidden>Pause updates</button><a href="{e(refresh)}">Refresh status</a></div>
-        </section><section><h2>Result</h2>{download}
+        </section><section><h2>Result</h2><p id="factory-result-action">{download}</p>
         <p>Source candidates are not exported executables. Startup QA does not prove gameplay, visual quality or commercial rights. Publication is not authorized.</p>
         <p class="muted">If a build stops or its outcome is unknown, inspect its private evidence before attempting another build. No automatic replay.</p></section>"""
     return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Autonomous factory · Studio X</title><style>{base_css}{CSS}</style><script src="/assets/factory.js" defer></script></head><body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · autonomous opt-in</span></header><main>{body}</main></body></html>'
