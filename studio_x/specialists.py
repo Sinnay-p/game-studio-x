@@ -37,10 +37,12 @@ def _section(text, heading):
 
 class SpecialistProfiles:
     """Snapshot fixed domain excerpts from the trusted control-plane checkout."""
+    roles = ROLES
+
     def __init__(self, checkout):
         root = Path(checkout).resolve(strict=True)
         self._profiles = {}
-        for stage, (role, headings) in ROLES.items():
+        for stage, (role, headings) in self.roles.items():
             relative = ".claude/agents/" + role + ".md"
             path = _regular(root, relative)
             if path.stat().st_size > 65536:
@@ -57,6 +59,14 @@ class SpecialistProfiles:
         if stage not in self._profiles:
             raise ValueError("No specialist assigned for stage " + stage)
         return self._profiles[stage]
+
+
+class CreativeProfiles(SpecialistProfiles):
+    """Opt-in creative guidance; existing factory profile loading is unchanged."""
+
+    roles = {
+        "creative_proposal": ("creative-director", ("### Key Responsibilities",)),
+    }
 
 
 class SpecialistReview:
