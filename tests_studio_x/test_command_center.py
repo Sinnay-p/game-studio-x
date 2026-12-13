@@ -79,7 +79,7 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(self.request("POST", "/execution/settings", settings)[0], 303)
         self.assertNotIn("Start Autonomous Test Drive", self.request(path=page_path)[2])
         self.assertNotIn("Start Autonomous Test Drive", self.request(path="/?project=beta")[2])
-        fields = {"csrf": csrf, "project_id": "alpha", "confirm": "yes", "nonce": "invalid"}
+        fields = {"csrf": csrf, "project_id": "alpha", "confirm": "yes", "test_drive_nonce": "invalid"}
         self.assertEqual(self.request("POST", "/execution/test-drive", fields)[0], 400)
         planner = Mock()
         planner.budget = 0.5
@@ -89,7 +89,7 @@ class CommandCenterTest(unittest.TestCase):
         self.assertIn("Start Autonomous Test Drive", page)
         self.assertIn("Survival Arena", page)
         self.assertIn("Gameplay observation required", page)
-        fields["nonce"] = re.search(r'name="test_drive_nonce" value="([^"]+)"', page).group(1)
+        fields["test_drive_nonce"] = re.search(r'name="test_drive_nonce" value="([^"]+)"', page).group(1)
         self.assertEqual(self.request("POST", "/execution/test-drive", {**fields, "confirm": "no"})[0], 400)
         self.assertEqual(self.request("POST", "/execution/test-drive", {**fields, "project_id": "beta"})[0], 400)
         self.assertEqual(self.request("POST", "/execution/test-drive", fields,
@@ -99,7 +99,7 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(self.request("POST", "/execution/test-drive", fields)[0], 400)
         self.assertEqual(self.request("POST", "/execution/settings", settings)[0], 303)
         page = self.request(path=page_path)[2]
-        fields["nonce"] = re.search(r'name="test_drive_nonce" value="([^"]+)"', page).group(1)
+        fields["test_drive_nonce"] = re.search(r'name="test_drive_nonce" value="([^"]+)"', page).group(1)
         status, headers, _ = self.request("POST", "/execution/test-drive", fields)
         self.assertEqual(status, 303)
         app.factory_panel.join()
