@@ -5,7 +5,9 @@ from urllib.parse import urlencode
 from studio_x.autonomous import Factory
 from studio_x.creative_session import (creative_status, decide_creative, handoff_creative,
                                        prepared_creative_plan)
-from studio_x.factory_panel import factory_url, list_factory_runs
+from studio_x.factory_panel import factory_url, list_factory_runs, plan_uploaded_references
+from studio_x.session import interactive_session_lock
+from studio_x.workspaces import _publish
 
 
 def e(value):
@@ -48,6 +50,15 @@ def creative_handoff(app, project_id, fields):
     return creative_url(project_id, fields["run_id"])
 
 
+def creative_intake(app, project_id, idea, uploads):
+    factory = Factory(app.store)
+    with interactive_session_lock(app.store, project_id):
+        plan = plan_uploaded_references(factory, project_id, idea, uploads)
+        _publish(factory._folder(project_id, plan["id"]) / "ui-creative-intake.json",
+                 {"schema_version": 1, "plan_sha256": plan["sha256"]})
+    return creative_url(project_id, plan["id"])
+
+
 def render_creative(app, project_id, run_id, css):
     project = app.store.get_project(project_id)
     if project["engine"] != "godot":
@@ -61,11 +72,21 @@ def render_creative(app, project_id, run_id, css):
         for run in list_factory_runs(app.store, project_id):
             folder, _ = factory._plan(project_id, run)
             path = folder / "creative"
+            intake = folder / "ui-creative-intake.json"
             if path.exists() or path.is_symlink():
                 rows.append(f'<li><a href="{e(creative_url(project_id, run))}">Review session {e(run)}</a></li>')
-        body += ('<p>Inspect saved creative sessions and make a concept decision. No provider calls are made here.</p>'
+            elif intake.exists() or intake.is_symlink():
+                rows.append(f'<li><a href="{e(creative_url(project_id, run))}">Open saved brief {e(run)}</a></li>')
+        body += (f'<section><h2>Game idea and references</h2><p>No provider calls or production are started when saving this brief.</p>'
+                 f'<form method="post" action="/creative/intake" enctype="multipart/form-data">{app.hidden(project_id)}'
+                 f'<input type="hidden" name="nonce" value="{e(app.issue_creative_nonce(project_id))}">'
+                 '<div class="field"><label for="creative-idea">Game idea</label><textarea id="creative-idea" name="idea" required maxlength="16000" rows="5"></textarea></div>'
+                 '<div class="field"><label for="creative-assets">Base assets (optional)</label><input id="creative-assets" name="assets" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.wav,.ogg"><small>Up to 24 media files, 8 MiB each and 32 MiB combined. Stored privately.</small></div>'
+                 '<div class="field"><label class="creative-confirm"><input type="checkbox" name="confirm" value="yes" required> I have permission to use these references.</label></div>'
+                 '<button type="submit">Save creative brief</button></form></section>'
+                 '<section><h2>Saved briefs and sessions</h2>'
                  + ('<ul class="steps">' + "".join(rows) + '</ul>' if rows else
-                    '<p>No creative sessions recorded yet. Start an authorized creative session using the runbook.</p>'))
+                    '<p>No creative sessions recorded yet.</p>') + '</section>')
     else:
         status = creative_status(factory, project_id, run_id)
         phase = status["phase"]
@@ -75,6 +96,27 @@ def render_creative(app, project_id, run_id, css):
                   "reconciliation_required": "In progress or outcome unknown"}
         body += f'<p><a href="{e(history)}">All creative sessions</a></p><p role="status"><strong>{e(labels.get(phase, phase))}</strong></p>'
         body += '<p>Concept approval does not authorize production or publication.</p>'
+        if phase == "not_started":
+            _, plan = factory._plan(project_id, run_id)
+            body += f'<section><h2>Saved game idea</h2><p class="creative-idea">{e(plan["idea"])}</p>'
+            body += '<h3>Reference inventory</h3>'
+            if plan["assets"]:
+                body += '<ul class="steps">' + "".join(f'<li>{e(asset["path"])}</li>' for asset in plan["assets"]) + '</ul>'
+            else:
+                body += '<p>No base assets supplied.</p>'
+            body += '</section>'
+            folder = factory._folder(project_id, run_id)
+            dispatch = folder / "ui-dispatch.json"
+            if (factory.status(project_id, run_id)["state"] != "planned"
+                    or dispatch.exists() or dispatch.is_symlink()):
+                body += ('<section><h2>Production plan</h2><p>This plan has already entered production '
+                         'or has a recorded build dispatch. Inspect its build evidence rather than '
+                         'starting a creative session for this plan.</p></section>')
+            else:
+                body += ('<section><h2>Next: creative direction</h2><p>No provider calls have been made '
+                         'for this creative session. Complete the Godot fixture validation and authorize '
+                         'the creative provider using the runbook. Use this exact plan ID:</p>'
+                         f'<pre><code>{e(run_id)}</code></pre></section>')
         if status["draft"] is not None:
             draft = status["draft"]
             body += '<section><h2>Game concepts</h2>'
@@ -149,4 +191,4 @@ def render_creative(app, project_id, run_id, css):
         if status.get("session_sha256"):
             body += f'<details><summary>Session digest</summary><pre><code>{e(status["session_sha256"])}</code></pre></details>'
     body += '<p><a href="https://github.com/Sinnay-p/game-studio-x/blob/main/docs/studio-x/RUN-GUIDE.md#first-playable-uat-agent-handoff">First playable UAT runbook</a></p>'
-    return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Creative sessions · Studio X</title><style>{css} .concept{{border-bottom:1px solid var(--line);padding:16px 0;overflow-wrap:anywhere}} .concept p{{white-space:pre-wrap}} main{{overflow-wrap:anywhere}} .activity-controls{{margin-top:16px}}</style></head><body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · creative review</span></header><main>{body}</main></body></html>'
+    return f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Creative sessions · Studio X</title><style>{css} .concept{{border-bottom:1px solid var(--line);padding:16px 0;overflow-wrap:anywhere}} .concept p{{white-space:pre-wrap}} main{{overflow-wrap:anywhere}} textarea{{font:inherit;width:100%;background:var(--bg);color:var(--text);border:1px solid #596573;border-radius:7px;padding:10px;resize:vertical}} .creative-confirm input{{width:auto;min-height:auto}} .creative-idea{{white-space:pre-wrap}} .activity-controls{{margin-top:16px}}</style></head><body><header><a class="brand" href="/">STUDIO X / Command Center</a><span class="local">Local · creative review</span></header><main>{body}</main></body></html>'

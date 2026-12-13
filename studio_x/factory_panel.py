@@ -102,6 +102,17 @@ def list_factory_runs(store, project_id):
     return [run for _, run in sorted(entries, reverse=True)[:30]]
 
 
+def plan_uploaded_references(factory, project_id, idea, uploads):
+    """Snapshot bounded uploads; caller holds the project lock."""
+    validate_uploads(uploads)
+    with tempfile.TemporaryDirectory(prefix="studio-x-upload-") as directory:
+        root = Path(directory)
+        for name, data in uploads:
+            with (root / name).open("xb") as stream:
+                stream.write(data)
+        return factory.plan(project_id, idea, root)
+
+
 class FactoryPanel:
     """One local worker per server; durable factory receipts remain authoritative."""
     def __init__(self, store, adapter, *, description):
@@ -142,12 +153,7 @@ class FactoryPanel:
             lock = interactive_session_lock(self.store, project_id)
             lock.__enter__()
             try:
-                with tempfile.TemporaryDirectory(prefix="studio-x-upload-") as directory:
-                    root = Path(directory)
-                    for name, data in uploads:
-                        with (root / name).open("xb") as stream:
-                            stream.write(data)
-                    plan = self.factory.plan(project_id, idea, root)
+                plan = plan_uploaded_references(self.factory, project_id, idea, uploads)
                 run_id = plan["id"]
                 folder = self.factory._folder(project_id, run_id)
                 _publish(folder / "ui-dispatch.json", {"schema_version": 1, "kind": "local_browser"})

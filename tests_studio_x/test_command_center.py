@@ -165,6 +165,57 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(set(list_factory_runs(self.store, "alpha")), {plan["id"], build_id})
         self.assertEqual(planner.complete.call_count, 2)
 
+    def test_creative_intake_is_private_and_does_not_start_provider(self):
+        from test_factory_panel import multipart
+        from studio_x.autonomous import Factory
+        from studio_x.creative_session import creative_status
+        from studio_x.factory_panel import list_factory_runs
+        self.store.create_project("alpha", "Alpha", "godot")
+        self.store.create_project("beta", "Beta", "godot")
+        status, _, page = self.request(path="/creative?project=alpha")
+        self.assertEqual(status, 200)
+        self.assertIn("Save creative brief", page)
+        nonce = re.search(r'name="nonce" value="([^"]+)"', page).group(1)
+        fields = {"csrf": self.token(), "nonce": nonce, "project_id": "alpha",
+                  "idea": "Survive <waves>", "confirm": "yes"}
+
+        def submit(values, origin=None):
+            kind, body = multipart(values, [("hero.png", b"fixture")])
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+            try:
+                headers = {"Content-Type": kind}
+                if origin:
+                    headers["Origin"] = origin
+                conn.request("POST", "/creative/intake", body=body, headers=headers)
+                response = conn.getresponse()
+                result = response.status, response.getheader("Location")
+                response.read()
+                return result
+            finally:
+                conn.close()
+
+        self.assertEqual(submit(fields, "https://example.com")[0], 403)
+        self.assertEqual(submit({**fields, "csrf": "wrong"})[0], 403)
+        self.assertEqual(submit({**fields, "confirm": "no"})[0], 400)
+        self.assertEqual(submit({**fields, "project_id": "beta"})[0], 400)
+        status, destination = submit(fields)
+        self.assertEqual(status, 303)
+        run_id = destination.split("run=")[1]
+        factory = Factory(self.store)
+        self.assertEqual(factory.status("alpha", run_id)["state"], "planned")
+        self.assertEqual(creative_status(factory, "alpha", run_id)["phase"], "not_started")
+        self.assertIsNone(self.server.app.factory_panel)
+        status, _, page = self.request(path=destination)
+        self.assertEqual(status, 200)
+        self.assertIn("Survive &lt;waves&gt;", page)
+        self.assertIn("hero.png", page)
+        self.assertIn("No provider calls", page)
+        self.assertIn(run_id, self.request(path="/creative?project=alpha")[2])
+        self.assertNotIn(run_id, self.request(path="/creative?project=beta")[2])
+        self.assertEqual(submit(fields)[0], 400)
+        self.assertEqual(list_factory_runs(self.store, "alpha"), [run_id])
+        self.assertEqual(list_factory_runs(self.store, "beta"), [])
+
     def test_autonomous_factory_is_opt_in_and_scoped(self):
         from test_factory_panel import multipart
         self.store.create_project("alpha", "Alpha", "godot")
@@ -208,6 +259,11 @@ class CommandCenterTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Pipeline stages complete", page)
         self.assertNotIn("Download Godot source ZIP", page)
+        status, _, creative_page = self.request(path="/creative?project=alpha&run=" + run)
+        self.assertEqual(status, 200)
+        self.assertIn("This plan has already entered production", creative_page)
+        self.assertNotIn("No provider calls have been made", creative_page)
+        self.assertNotIn("Next: creative direction", creative_page)
         status, _, data = self.request(path="/api/factory?project=alpha&run=" + run)
         self.assertEqual(status, 200)
         self.assertFalse(json.loads(data)["download_ready"])
